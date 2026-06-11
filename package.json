@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "gpt-image-2-mcp": "./build/index.js"
+    "gpt-image-2-mcp": "build/index.js"
   },
   "files": [
     "build",
