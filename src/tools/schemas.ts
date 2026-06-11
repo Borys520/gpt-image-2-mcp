@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   BACKGROUNDS,
+  EDIT_ROUTES,
   MAX_EDIT_IMAGES,
   MAX_N,
   MAX_PROMPT_CHARS,
@@ -52,10 +53,17 @@ export const backgroundField = z
     'Background behavior. "opaque" forces a filled background; "auto" lets the model pick. gpt-image-2 does NOT support transparent backgrounds — use a different model for that.',
   );
 
+// Deliberately .optional() rather than .default("png"): the MCP SDK fills
+// zod defaults before invoking handlers, which would make "caller omitted
+// it" indistinguishable from "caller asked for png" — breaking
+// continue_edit_session's inheritance of the session's current format.
 export const outputFormatField = z
   .enum(OUTPUT_FORMATS)
-  .default("png")
-  .describe('File format. "png" (default, lossless), "jpeg" (smaller, lossy), "webp" (best compression).');
+  .optional()
+  .describe(
+    'File format. "png" (default, lossless), "jpeg" (smaller, lossy), "webp" (best compression). ' +
+      "When omitted on continue_edit_session, the session's current format is kept.",
+  );
 
 export const outputCompressionField = z
   .number()
@@ -166,6 +174,13 @@ export const imageResultOutput = {
   images: z.array(imageMetaSchema),
   usage: usageSchema,
   cost_usd_estimated: z.number().nullable(),
+  route: z
+    .enum(EDIT_ROUTES)
+    .optional()
+    .describe(
+      'Which API route served the request (edit tools only): "direct" = /v1/images/edits, "responses" = Responses-API fallback (one image per call, undercounted cost).',
+    ),
+  notes: z.array(z.string()).optional().describe("Caveats about how the request was served."),
 };
 
 export const sessionImageResultOutput = {

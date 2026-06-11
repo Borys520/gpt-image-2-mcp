@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { assertSafeOutputDir } from "../src/utils/path-guard.js";
@@ -44,6 +45,37 @@ describe("assertSafeOutputDir", () => {
       () => assertSafeOutputDir(path.join(os.homedir(), ".aws", "credentials")),
       /sensitive user directory/,
     );
+  });
+
+  it("rejects /private aliases of denied roots (macOS hosts /etc under /private)", (t) => {
+    if (process.platform !== "darwin") return t.skip("the /private alias is a macOS-only fact");
+    assert.throws(() => assertSafeOutputDir("/private/etc/foo"), /sensitive system directory/);
+    assert.throws(() => assertSafeOutputDir("/private/var/root/x"), /sensitive/);
+    // /tmp is not on the deny list, so its /private form must stay allowed.
+    assert.doesNotThrow(() => assertSafeOutputDir("/private/tmp/gpt-image-2"));
+  });
+
+  it("is case-insensitive (macOS default volumes are case-insensitive)", () => {
+    assert.throws(() => assertSafeOutputDir("/ETC/cron.d"), /sensitive system directory/);
+    assert.throws(
+      () => assertSafeOutputDir(path.join(os.homedir(), ".SSH")),
+      /sensitive user directory/,
+    );
+  });
+
+  it("resolves symlinks before checking, so a link into a denied dir is caught", (t) => {
+    if (process.platform === "win32") return t.skip("symlink semantics differ on Windows");
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "path-guard-test-"));
+    const link = path.join(tmp, "innocent-name");
+    fs.symlinkSync("/etc", link);
+    try {
+      assert.throws(
+        () => assertSafeOutputDir(path.join(link, "cron.d")),
+        /sensitive system directory/,
+      );
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("can be overridden via env var", () => {

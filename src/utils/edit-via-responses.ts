@@ -1,34 +1,97 @@
 import type OpenAI from "openai";
+import { APIError } from "openai";
 import type { Uploadable } from "openai";
 import type { ImagesResponse } from "openai/resources/images";
 import type {
   ResponseInputItem,
   Tool,
 } from "openai/resources/responses/responses";
-import { MODEL_ID } from "../constants.js";
+import { MODEL_ID, type EditRoute } from "../constants.js";
 import { log } from "./logger.js";
 
 /** Narrowed view of the `image_generation` tool we pass to the Responses API. */
 type ImageGenTool = Extract<Tool, { type: "image_generation" }>;
 
 /**
- * Set OPENAI_USE_DIRECT_EDITS=1 to use `/v1/images/edits` directly instead
- * of the Responses-API workaround. Useful for testing once OpenAI ships
- * the fix that makes the direct endpoint accept gpt-image-2 (see the
- * OpenAI community thread "EDIT Endpoint - /images/edits refusing
- * gpt-image models"). When false (default), we go through Responses.
+ * Edits default to the canonical `/v1/images/edits` endpoint. At launch
+ * (2026-04-21) that endpoint rejected gpt-image-2 with `400 Invalid value:
+ * 'gpt-image-2'. Value must be 'dall-e-2'.`; OpenAI fixed it silently
+ * between 2026-04-27 and 2026-05-09 (verified live 2026-06-11). The
+ * Responses-API workaround below is kept as a fallback:
+ *   - set OPENAI_FORCE_RESPONSES_EDITS=1 to pin the fallback route, or
+ *   - it engages automatically if the direct endpoint ever regresses to
+ *     the launch-era 400.
+ * The legacy OPENAI_USE_DIRECT_EDITS toggle from 0.2.0 is ignored with a
+ * warning — in 0.2.0 its only meaningful setting was "1" (opt INTO direct,
+ * now the default), so no expressed preference is lost.
  */
-export function usingDirectEdits(): boolean {
-  return process.env.OPENAI_USE_DIRECT_EDITS === "1";
+let legacyToggleWarned = false;
+
+export function editRoutePreference(): EditRoute {
+  const legacy = process.env.OPENAI_USE_DIRECT_EDITS;
+  if (legacy !== undefined && !legacyToggleWarned) {
+    legacyToggleWarned = true;
+    log.warn(
+      "OPENAI_USE_DIRECT_EDITS is deprecated and ignored — the direct endpoint is the default since 0.3.0. " +
+        "Use OPENAI_FORCE_RESPONSES_EDITS=1 if you want to pin the Responses fallback route.",
+    );
+  }
+  return process.env.OPENAI_FORCE_RESPONSES_EDITS === "1" ? "responses" : "direct";
 }
 
 /**
- * Direct `/v1/images/edits` call. This currently fails for gpt-image-2
- * with `400 Invalid value: 'gpt-image-2'. Value must be 'dall-e-2'.`, but
- * we ship the path anyway so users can flip the env var to test when
- * OpenAI fixes it — no release required.
+ * The launch-era endpoint bug rejected gpt-image-* with this exact 400.
+ * Matched narrowly so genuine validation errors (bad mask, oversized
+ * image, …) still surface to the caller instead of being swallowed by
+ * the fallback.
  */
-export async function editViaDirectEndpoint(
+export function isDirectEditModelRejection(
+  status: number | undefined,
+  message: string | undefined,
+): boolean {
+  return status === 400 && /value must be 'dall-e-2'/i.test(message ?? "");
+}
+
+// After a matching rejection we skip the doomed direct attempt for a while
+// (so only the first call pays it), but re-probe periodically — MCP servers
+// are long-lived and the condition is OpenAI-side and transient.
+const DIRECT_RETRY_MS = 10 * 60 * 1000;
+let directRejectedAt: number | null = null;
+
+/**
+ * Route an edit. Direct endpoint first (unless opted out); on the known
+ * regression 400 we fall back to the Responses route. The returned `route`
+ * lets callers re-clamp `n` and label the result — the Responses route
+ * produces exactly one image per call.
+ */
+export async function performEdit(
+  client: OpenAI,
+  params: EditViaResponsesParams & { n?: number },
+): Promise<{ response: ImagesResponse; route: EditRoute }> {
+  const recentlyRejected =
+    directRejectedAt !== null && Date.now() - directRejectedAt < DIRECT_RETRY_MS;
+  if (editRoutePreference() === "direct" && !recentlyRejected) {
+    try {
+      const response = await editViaDirectEndpoint(client, params);
+      directRejectedAt = null;
+      return { response, route: "direct" };
+    } catch (err) {
+      if (err instanceof APIError && isDirectEditModelRejection(err.status, err.message)) {
+        directRejectedAt = Date.now();
+        log.warn(
+          "/v1/images/edits rejected gpt-image-2 (launch-era regression resurfaced); " +
+            `falling back to the Responses-API route; will re-try the direct endpoint in ${DIRECT_RETRY_MS / 60_000} minutes.`,
+        );
+      } else {
+        throw err;
+      }
+    }
+  }
+  return { response: await editViaResponses(client, params), route: "responses" };
+}
+
+/** Direct `/v1/images/edits` call — the default route. */
+async function editViaDirectEndpoint(
   client: OpenAI,
   params: EditViaResponsesParams & { n?: number },
 ): Promise<ImagesResponse> {
@@ -37,11 +100,9 @@ export async function editViaDirectEndpoint(
     image: params.images.length === 1 ? params.images[0]! : params.images,
     prompt: params.prompt,
     ...(params.mask ? { mask: params.mask } : {}),
-    ...(params.size && params.size !== "auto"
-      ? { size: params.size as "1024x1024" }
-      : {}),
+    ...(params.size && params.size !== "auto" ? { size: params.size } : {}),
     ...(params.quality && params.quality !== "auto"
-      ? { quality: params.quality as "low" }
+      ? { quality: params.quality }
       : {}),
     ...(params.n && params.n > 1 ? { n: params.n } : {}),
     ...(params.background && params.background !== "auto"
@@ -53,43 +114,42 @@ export async function editViaDirectEndpoint(
       : {}),
     ...(params.user ? { user: params.user } : {}),
   };
-  log.info("editViaDirectEndpoint: calling /v1/images/edits (OPENAI_USE_DIRECT_EDITS=1)");
+  log.info("editViaDirectEndpoint: calling /v1/images/edits");
   // `client.images.edit`'s return type is a union with a streaming variant;
   // we never set `stream: true`, so narrow to the non-streaming response.
   return (await client.images.edit(req)) as ImagesResponse;
 }
 
 /**
- * Route image edits through the Responses API's `image_generation` tool
- * instead of `/v1/images/edits`. At launch (2026-04-21) the direct edit
- * endpoint rejects `gpt-image-2` with `400 Invalid value: 'gpt-image-2'.
- * Value must be 'dall-e-2'.` — an acknowledged OpenAI-side bug affecting
- * gpt-image-1.5 and gpt-image-2 alike. The Responses path is documented
- * to work today and supports masks, sizes, quality, background, etc.
+ * Fallback: route image edits through the Responses API's
+ * `image_generation` tool instead of `/v1/images/edits`. This was the
+ * default while the direct endpoint rejected gpt-image-2 (launch
+ * regression, fixed by 2026-05-09); it stays available in case the
+ * endpoint regresses again, or pinned via OPENAI_FORCE_RESPONSES_EDITS=1.
  *
- * The trade-off: this path requires a cheap "host" chat model (default
- * `gpt-4.1-mini`, overridable via `OPENAI_RESPONSES_EDIT_MODEL`) that
- * decides to invoke the image_generation tool — we force it via
- * `tool_choice: { type: 'image_generation' }`. A few hundred extra text
- * tokens per edit call (typically <$0.001).
+ * Trade-offs versus the direct endpoint: one image per call (no n>1), and
+ * `usage` only covers the host chat model's tokens — the image tool is
+ * billed separately, so cost estimates undercount. The host model defaults
+ * to `gpt-4.1-mini`, overridable via `OPENAI_RESPONSES_EDIT_MODEL`; we
+ * force the tool via `tool_choice: { type: 'image_generation' }`.
  */
 
 export interface EditViaResponsesParams {
   prompt: string;
   images: Uploadable[];
   mask?: Uploadable;
-  size?: "1024x1024" | "1024x1536" | "1536x1024" | "auto";
+  /** "auto", a preset, or a custom "WxH" already validated by validateSize. */
+  size?: string;
   quality?: "low" | "medium" | "high" | "auto";
   background?: "transparent" | "opaque" | "auto";
   output_format?: "png" | "jpeg" | "webp";
   output_compression?: number;
-  moderation?: "low" | "auto";
   user?: string;
 }
 
 const HOST_MODEL = process.env.OPENAI_RESPONSES_EDIT_MODEL || "gpt-4.1-mini";
 
-export async function editViaResponses(
+async function editViaResponses(
   client: OpenAI,
   params: EditViaResponsesParams,
 ): Promise<ImagesResponse> {
@@ -100,14 +160,20 @@ export async function editViaResponses(
     log.info(
       `editViaResponses: uploading ${params.images.length} image(s)${params.mask ? " + mask" : ""} as files, host_model=${HOST_MODEL}`,
     );
-    for (const img of params.images) {
-      const f = await client.files.create({ file: img, purpose: "vision" });
-      uploadedFileIds.push(f.id);
-    }
-    if (params.mask) {
-      const mf = await client.files.create({ file: params.mask, purpose: "vision" });
-      maskFileId = mf.id;
-    }
+    // Upload concurrently, but record every id that succeeded BEFORE
+    // throwing on any failure — the finally block below deletes them, so a
+    // partial failure doesn't orphan files on OpenAI's side.
+    const uploads = await Promise.allSettled([
+      ...params.images.map((img) => client.files.create({ file: img, purpose: "vision" })),
+      ...(params.mask ? [client.files.create({ file: params.mask, purpose: "vision" })] : []),
+    ]);
+    uploads.forEach((r, i) => {
+      if (r.status !== "fulfilled") return;
+      if (params.mask && i === uploads.length - 1) maskFileId = r.value.id;
+      else uploadedFileIds.push(r.value.id);
+    });
+    const failed = uploads.find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
 
     const messageItem: ResponseInputItem.Message = {
       role: "user",
@@ -120,11 +186,9 @@ export async function editViaResponses(
       ],
     };
 
-    // gpt-image-2 is not in the SDK's ImageModel union yet; cast only the
-    // model string to the SDK's accepted shape. Every other field is typed.
     const imageTool: ImageGenTool = {
       type: "image_generation",
-      model: MODEL_ID as ImageGenTool["model"],
+      model: MODEL_ID,
       action: "edit",
     };
     if (params.size && params.size !== "auto") imageTool.size = params.size;
@@ -132,7 +196,6 @@ export async function editViaResponses(
     if (params.background && params.background !== "auto") imageTool.background = params.background;
     if (params.output_format) imageTool.output_format = params.output_format;
     if (params.output_compression != null) imageTool.output_compression = params.output_compression;
-    if (params.moderation && params.moderation !== "auto") imageTool.moderation = params.moderation;
     if (maskFileId) imageTool.input_image_mask = { file_id: maskFileId };
 
     const resp = await client.responses.create({
@@ -184,13 +247,15 @@ export async function editViaResponses(
         }
       : undefined;
 
+    // The whole literal is asserted: ImagesResponse.size is a closed preset
+    // union, but gpt-image-2 accepts custom "WxH" strings we pass through.
     return {
       created: Math.floor(Date.now() / 1000),
       data: [{ b64_json: call.result }],
-      ...(imageTool.size ? { size: imageTool.size as "1024x1024" } : {}),
-      ...(imageTool.quality ? { quality: imageTool.quality as "low" | "medium" | "high" } : {}),
-      ...(imageTool.background ? { background: imageTool.background as "opaque" | "transparent" } : {}),
-      ...(imageTool.output_format ? { output_format: imageTool.output_format as "png" | "jpeg" | "webp" } : {}),
+      ...(imageTool.size ? { size: imageTool.size } : {}),
+      ...(imageTool.quality ? { quality: imageTool.quality } : {}),
+      ...(imageTool.background ? { background: imageTool.background } : {}),
+      ...(imageTool.output_format ? { output_format: imageTool.output_format } : {}),
       ...(usage ? { usage } : {}),
     } as ImagesResponse;
   } finally {

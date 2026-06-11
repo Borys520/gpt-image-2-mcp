@@ -2,20 +2,13 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { type OutputFormat } from "../constants.js";
 import { describeOpenAIError, getClient } from "../openai-client.js";
-import {
-  editViaDirectEndpoint,
-  editViaResponses,
-  usingDirectEdits,
-} from "../utils/edit-via-responses.js";
+import { performEdit } from "../utils/edit-via-responses.js";
 import { loadImage, loadMask, validateEditImageCount } from "../utils/file-input.js";
 import { log } from "../utils/logger.js";
 import { resolveOutputDir } from "../utils/output-dir.js";
 import { buildImageResult } from "../utils/result-builder.js";
 import { validateSize } from "../utils/size-validator.js";
 import { toolError } from "./tool-error.js";
-
-type EditSize = "1024x1024" | "1024x1536" | "1536x1024" | "auto";
-type EditQuality = "low" | "medium" | "high" | "auto";
 import {
   backgroundField,
   editQualityField,
@@ -80,14 +73,6 @@ export function registerEditImage(server: McpServer): void {
         const quality = args.quality ?? "auto";
         const background = args.background ?? "auto";
         const requestedN = args.n ?? 1;
-        const useDirect = usingDirectEdits();
-        const effectiveN = useDirect ? requestedN : 1;
-
-        if (!useDirect && requestedN > 1) {
-          log.warn(
-            `edit_image: requested n=${requestedN}, but routed via Responses API which returns 1 image per call. Clamping to n=1. Set OPENAI_USE_DIRECT_EDITS=1 once OpenAI fixes /v1/images/edits to restore n>1.`,
-          );
-        }
 
         log.info("edit_image call", {
           promptPreview: args.prompt.slice(0, 80),
@@ -96,28 +81,33 @@ export function registerEditImage(server: McpServer): void {
           size: sizeCheck.canonical,
           quality,
           background,
-          n: effectiveN,
-          route: useDirect ? "direct" : "responses",
+          n: requestedN,
         });
 
-        const uploadables = await Promise.all(args.images.map((s) => loadImage(s)));
-        const mask = args.mask ? await loadMask(args.mask) : undefined;
+        const [uploadables, mask] = await Promise.all([
+          Promise.all(args.images.map((s) => loadImage(s))),
+          args.mask ? loadMask(args.mask) : undefined,
+        ]);
 
         const client = getClient();
-        const editParams = {
+        const { response: res, route } = await performEdit(client, {
           prompt: args.prompt,
           images: uploadables,
           mask,
-          size: sizeCheck.canonical as EditSize,
-          quality: quality as EditQuality,
+          size: sizeCheck.canonical,
+          quality,
           background,
           output_format: args.output_format,
           output_compression: args.output_compression,
           user: args.user,
-        };
-        const res = useDirect
-          ? await editViaDirectEndpoint(client, { ...editParams, n: requestedN })
-          : await editViaResponses(client, editParams);
+          n: requestedN,
+        });
+
+        const clampNote =
+          route === "responses" && requestedN > 1
+            ? `Requested n=${requestedN}, but the Responses-API fallback returns one image per call — produced 1. Re-run the tool for more variants.`
+            : undefined;
+        if (clampNote) log.warn(`edit_image: ${clampNote}`);
 
         const built = buildImageResult({
           response: res,
@@ -126,14 +116,17 @@ export function registerEditImage(server: McpServer): void {
           filenameExtra: args.filename_prefix,
           requestedSize: sizeCheck.canonical,
           requestedQuality: String(quality),
-          requestedN: effectiveN,
+          requestedN,
           requestedFormat: outputFormat,
           prompt: args.prompt,
-          label: useDirect
-            ? effectiveN === 1
-              ? "Edited 1 image (direct endpoint)"
-              : `Edited → ${effectiveN} variants (direct endpoint)`
-            : "Edited 1 image (via Responses API)",
+          route,
+          notes: clampNote ? [clampNote] : undefined,
+          label:
+            route === "direct"
+              ? requestedN === 1
+                ? "Edited 1 image"
+                : `Edited → ${requestedN} variants`
+              : "Edited 1 image (via Responses API fallback)",
         });
         return built.result;
       } catch (err) {

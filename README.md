@@ -83,7 +83,10 @@ Launches the official inspector UI pointed at your local build.
 | `OPENAI_PROJECT_ID` |  | Forwarded as `project` |
 | `GPT_IMAGE_2_OUTPUT_DIR` |  | Global default for where images are saved. Absolute paths used as-is, relative resolved from CWD. |
 | `GPT_IMAGE_2_MCP_DEBUG` |  | Set to `1` to emit verbose debug logs on stderr. |
-| `OPENAI_RESPONSES_EDIT_MODEL` |  | Host model used by the Responses-API edit route (default `gpt-4.1-mini`). See **Edit routing** below. |
+| `GPT_IMAGE_2_SESSION_MAX` |  | Max concurrent in-memory edit sessions, LRU-evicted beyond this (default 20; `0` = no cap). |
+| `GPT_IMAGE_2_SESSION_TTL_MS` |  | Idle TTL before an edit session is swept (default 3600000 = 1h; `0` = never expire). |
+| `OPENAI_FORCE_RESPONSES_EDITS` |  | Set to `1` to pin edits to the Responses-API fallback route instead of `/v1/images/edits`. See **Edit routing** below. |
+| `OPENAI_RESPONSES_EDIT_MODEL` |  | Host model used by the Responses-API **fallback** edit route (default `gpt-4.1-mini`). See **Edit routing** below. |
 
 ## Where images go
 
@@ -182,24 +185,25 @@ Rough per-image cost at common sizes:
 
 Custom sizes scale with pixel count. Edit calls additionally tokenize input images at high fidelity — large reference images are expensive.
 
-## Edit routing (temporary workaround)
+## Edit routing
 
-`edit_image`, `start_edit_session`, and `continue_edit_session` do NOT call `POST /v1/images/edits` — that endpoint currently rejects `gpt-image-2` (and `gpt-image-1.5`) with `400 Invalid value: 'gpt-image-2'. Value must be 'dall-e-2'.`, an open OpenAI bug as of 2026-04-22.
+`edit_image`, `start_edit_session`, and `continue_edit_session` call `POST /v1/images/edits` directly. This is the canonical endpoint: it supports `n > 1`, masks, and returns accurate per-call token usage for cost estimation.
 
-Instead, edits route through the **Responses API's built-in `image_generation` tool**, which accepts gpt-image-2 today. The implementation is in `src/utils/edit-via-responses.ts`:
+> **History:** at launch (2026-04-21) the endpoint rejected `gpt-image-2` (and `gpt-image-1.5`) with `400 Invalid value: 'gpt-image-2'. Value must be 'dall-e-2'.` — an OpenAI-side bug. Versions ≤ 0.2.0 of this server therefore routed edits through the Responses API by default. OpenAI fixed the endpoint silently in early May 2026 (verified live 2026-06-11), and since 0.3.0 the direct endpoint is the default again.
 
-1. Input images are uploaded via the Files API with `purpose: "vision"`.
-2. A Responses call is made to a cheap host model (default `gpt-4.1-mini`, override with `OPENAI_RESPONSES_EDIT_MODEL`) with `tool_choice: { type: "image_generation" }` forcing the tool.
-3. The resulting base64 is extracted from `response.output[*].type === "image_generation_call".result`.
-4. Uploaded files are deleted afterwards.
+The Responses-API workaround is kept as a **fallback** (`src/utils/edit-via-responses.ts`):
 
-**Trade-offs versus the direct endpoint:**
+- It engages automatically if the direct endpoint ever returns the launch-era 400 again (matched narrowly; the rejection is remembered for 10 minutes so only the first call in that window pays the failed attempt, then the direct endpoint is re-probed).
+- Set `OPENAI_FORCE_RESPONSES_EDITS=1` to pin it explicitly.
+- The legacy `OPENAI_USE_DIRECT_EDITS` toggle from 0.2.0 is deprecated and ignored (its only meaningful setting was `1` — opt into the direct endpoint, which is now the default).
 
-- `n > 1` is not supported on edits — the Responses path returns one image per call. The tool clamps to 1 and warns.
-- Cost accounting undercounts — `resp.usage` only reports the host chat model's text tokens. The underlying image-generation tool is billed separately and not surfaced in the usage object, so the `cost_usd_estimated` in the tool result is low by roughly the published image price for the requested size/quality (e.g. ~$0.04–0.05 extra for 1024×1536 medium).
-- Masks still work — pass `mask` as usual, it's uploaded and referenced via `input_image_mask.file_id`.
+Fallback mechanics: input images are uploaded via the Files API (`purpose: "vision"`), a cheap host model (default `gpt-4.1-mini`, override with `OPENAI_RESPONSES_EDIT_MODEL`) is forced to invoke the `image_generation` tool, the base64 result is extracted, and uploaded files are deleted afterwards.
 
-When OpenAI ships a fix for `/v1/images/edits`, this will revert to a direct `client.images.edit()` call and the two trade-offs above disappear.
+**Fallback trade-offs versus the direct endpoint** (only apply when the fallback is active — the tool result carries `route: "responses"` and a note when they do):
+
+- `n > 1` is not supported — the Responses path returns one image per call.
+- Cost accounting undercounts — `usage` only reports the host chat model's text tokens; the image tool is billed separately (~$0.04–0.05 extra for a 1024×1536 medium edit).
+- Masks still work — uploaded and referenced via `input_image_mask.file_id`.
 
 ## Troubleshooting
 

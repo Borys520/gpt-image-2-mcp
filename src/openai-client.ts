@@ -51,7 +51,16 @@ export function describeOpenAIError(err: unknown): string {
     const parts = [`OpenAI API error ${err.status ?? "?"}`];
     if (err.code) parts.push(`code=${err.code}`);
     if (err.message) parts.push(err.message);
-    if (err.status === 400 && /model|gpt-image-2/i.test(err.message ?? "")) {
+    if (err.status === 400 && /value must be 'dall-e-2'/i.test(err.message ?? "")) {
+      // The launch-era /v1/images/edits regression (fixed 2026-05; matched
+      // narrowly in case it ever resurfaces). performEdit normally swallows
+      // this and falls back, so if it reaches the user the fallback itself
+      // is unavailable — don't claim it will happen.
+      parts.push(
+        "(/v1/images/edits rejected gpt-image-2 — an OpenAI-side endpoint regression; " +
+          "set OPENAI_FORCE_RESPONSES_EDITS=1 to pin the Responses-API fallback route.)",
+      );
+    } else if (err.status === 400 && /model|gpt-image-2/i.test(err.message ?? "")) {
       parts.push("(verify your org has access to gpt-image-2 — may require Organization Verification)");
     }
     if (err.status === 401) parts.push("(check OPENAI_API_KEY)");

@@ -3,6 +3,63 @@
 All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] — 2026-06-11
+
+### Changed
+
+- **Edits now call `POST /v1/images/edits` directly by default.** OpenAI
+  fixed the launch-era bug that rejected gpt-image-2 on that endpoint
+  (silently, between 2026-04-27 and 2026-05-09; verified live 2026-06-11).
+  This restores `n > 1` on `edit_image` and accurate per-call usage/cost
+  accounting. The Responses-API workaround remains as an automatic fallback
+  if the endpoint ever regresses to the specific launch-era 400 (the
+  rejection is remembered for 10 minutes, then the direct endpoint is
+  re-probed), and can be pinned via the new `OPENAI_FORCE_RESPONSES_EDITS=1`
+  env var. File-path inputs are now buffered instead of streamed so the
+  same upload can be retried on the fallback path.
+- Bumped `openai` to `^6.42.0` — the SDK now types `gpt-image-2` in its
+  `ImageModel` union and accepts custom `WxH` size strings, removing the
+  string casts we carried since launch.
+- `continue_edit_session` now actually inherits the session's output format
+  when `output_format` is omitted. Previously a zod `.default("png")` made
+  the omission invisible to the handler, so webp/jpeg sessions silently
+  reset to png on every continue.
+- `updateSession` upserts instead of throwing when a session was TTL-swept
+  or LRU-evicted while the 30–60s OpenAI call was in flight. Previously the
+  billed, already-saved edit was discarded and reported as "session not
+  found". Sessions ended explicitly via `end_edit_session` stay ended
+  (tombstoned), and reading a session refreshes its LRU position.
+- The path guard canonicalizes both sides before comparing: candidate paths
+  get symlink resolution (deepest existing ancestor), deny anchors get
+  realpath'd spellings (so `/private/etc` on macOS is caught), and all
+  comparisons are case-insensitive (macOS volumes usually are). A symlink
+  into `~/.ssh` or a case-variant spelling can no longer bypass the
+  denylist.
+- The Responses-fallback's file uploads run concurrently instead of
+  sequentially (up to 9 round-trips before), and image+mask loading at the
+  tool layer is parallelized too.
+
+### Added
+
+- `route` ("direct" | "responses") and `notes` fields in edit results'
+  `structuredContent`, so MCP clients can detect the fallback and the n>1
+  clamp programmatically. When the fallback clamps `n`, the result now says
+  so in-band instead of only on stderr, and `requested.n` reports what the
+  caller actually asked for.
+- `GPT_IMAGE_2_SESSION_MAX=0` (no cap) and `GPT_IMAGE_2_SESSION_TTL_MS=0`
+  (never expire) are now honored; previously both silently fell back to the
+  defaults. Only an explicit `0` counts — set-but-empty env values still get
+  the safe defaults.
+- Unit tests for edit routing, the session store, schema defaults, and the
+  path-guard alias bypasses.
+
+### Deprecated
+
+- `OPENAI_USE_DIRECT_EDITS` — the direct endpoint is the default now, so the
+  toggle is ignored (with a one-time warning). Its only meaningful 0.2.0
+  setting was `1`, which is the new default behavior. Use
+  `OPENAI_FORCE_RESPONSES_EDITS=1` to pin the fallback route instead.
+
 ## [0.2.0] — 2026-04-23
 
 ### Added

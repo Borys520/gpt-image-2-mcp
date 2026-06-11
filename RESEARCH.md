@@ -22,7 +22,7 @@
 | Endpoint | Supported | Notes |
 |---|---|---|
 | `POST /v1/images/generations` | ✅ | Text → image |
-| `POST /v1/images/edits` | ✅ | Image(s) [+ optional mask] → image |
+| `POST /v1/images/edits` | ✅ | Image(s) [+ optional mask] → image. Rejected gpt-image-2 at launch (2026-04-21) with a misleading `400 … Value must be 'dall-e-2'`; OpenAI fixed it silently by 2026-05-09 (verified live 2026-06-11). |
 | `POST /v1/images/variations` | ❌ | `dall-e-2` only |
 | `POST /v1/chat/completions` | ✅ | Via tool use |
 | `POST /v1/responses` | ✅ | Built-in `image_generation` tool |

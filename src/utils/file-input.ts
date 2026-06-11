@@ -53,7 +53,34 @@ export async function loadImage(
       `Image ${absPath} is ${humanBytes(stat.size)}, exceeds ${humanBytes(maxBytes)} limit.`,
     );
   }
-  return fs.createReadStream(absPath);
+  // Buffer rather than stream: an Uploadable may be sent twice (direct
+  // /v1/images/edits attempt, then the Responses-API fallback), and a
+  // ReadStream is consumed by the first request — the retry would upload
+  // 0 bytes. Size is already capped above, so buffering is bounded.
+  // The content type must be explicit — toFile() does not infer it from
+  // the filename, and the API rejects application/octet-stream.
+  const buf = fs.readFileSync(absPath);
+  return toFile(buf, path.basename(absPath), { type: sniffImageMime(buf) });
+}
+
+/** Detect the image format from magic bytes (PNG/JPEG/WebP — what the API accepts). */
+function sniffImageMime(buf: Buffer): string {
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    return "image/png";
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  // Let the API produce its precise unsupported-format error rather than
+  // failing here on a guess.
+  return "image/png";
 }
 
 /**

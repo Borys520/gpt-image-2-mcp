@@ -84,7 +84,7 @@ export function registerGenerateImage(server: McpServer): void {
         const res = await client.images.generate({
           model: MODEL_ID,
           prompt: args.prompt,
-          size: sizeCheck.canonical === "auto" ? "auto" : (sizeCheck.canonical as "1024x1024"),
+          size: sizeCheck.canonical,
           quality,
           n,
           background: args.background ?? "auto",

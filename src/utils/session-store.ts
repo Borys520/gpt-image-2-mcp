@@ -12,7 +12,7 @@ import { log } from "./logger.js";
  *   - a soft cap on total sessions (LRU eviction on overflow), and
  *   - a per-session idle TTL after which the session is dropped.
  *
- * Caps can be tuned via env vars:
+ * Caps can be tuned via env vars (0 disables the respective limit):
  *   - GPT_IMAGE_2_SESSION_MAX      (default 20)
  *   - GPT_IMAGE_2_SESSION_TTL_MS   (default 3_600_000 = 1 hour)
  */
@@ -39,16 +39,31 @@ export interface EditSession {
 const DEFAULT_MAX = 20;
 const DEFAULT_TTL_MS = 60 * 60 * 1000;
 
-const MAX_SESSIONS = (() => {
-  const v = Number(process.env.GPT_IMAGE_2_SESSION_MAX);
-  return Number.isFinite(v) && v > 0 ? v : DEFAULT_MAX;
-})();
-const TTL_MS = (() => {
-  const v = Number(process.env.GPT_IMAGE_2_SESSION_TTL_MS);
-  return Number.isFinite(v) && v > 0 ? v : DEFAULT_TTL_MS;
-})();
+/**
+ * Parse a numeric cap from the environment. An explicit "0" maps to
+ * `zeroValue` (the "disabled" sentinel); unset, empty, or garbage values
+ * fall back to the safe default — `Number("") === 0`, so an env key left
+ * blank must NOT silently disable a limit.
+ */
+function parseCapEnv(name: string, defaultValue: number, zeroValue: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return defaultValue;
+  const v = Number(raw);
+  if (!Number.isFinite(v) || v < 0) return defaultValue;
+  return v === 0 ? zeroValue : v;
+}
+
+const MAX_SESSIONS = parseCapEnv("GPT_IMAGE_2_SESSION_MAX", DEFAULT_MAX, Number.POSITIVE_INFINITY);
+const TTL_MS = parseCapEnv("GPT_IMAGE_2_SESSION_TTL_MS", DEFAULT_TTL_MS, 0); // 0 = never expire
 
 const sessions = new Map<string, EditSession>();
+
+// Explicitly ended session ids, so an in-flight continue_edit_session that
+// finishes after end_edit_session doesn't resurrect the session via the
+// updateSession upsert. Bounded — ids are never reused, this is only a
+// short-horizon tombstone.
+const endedSessions = new Set<string>();
+const ENDED_TOMBSTONE_MAX = 256;
 
 export function createSession(
   init: Omit<EditSession, "id" | "createdAt" | "updatedAt" | "turnCount" | "history">,
@@ -79,11 +94,18 @@ export function createSession(
 
 export function getSession(id: string): EditSession | undefined {
   sweepExpired();
-  return sessions.get(id);
+  const s = sessions.get(id);
+  if (s) {
+    // Touch LRU position so a session that's actively being read (e.g. an
+    // edit in flight) isn't the first evicted when the cap is hit.
+    sessions.delete(id);
+    sessions.set(id, s);
+  }
+  return s;
 }
 
 export function updateSession(
-  id: string,
+  session: EditSession,
   patch: {
     prompt: string;
     base64: string;
@@ -93,10 +115,7 @@ export function updateSession(
   },
 ): EditSession {
   sweepExpired();
-  const s = sessions.get(id);
-  if (!s) {
-    throw new Error(`Edit session "${id}" not found. Use list_edit_sessions to see active ones.`);
-  }
+  const s = session;
   s.turnCount += 1;
   s.updatedAt = Date.now();
   s.lastPrompt = patch.prompt;
@@ -110,15 +129,31 @@ export function updateSession(
     filePath: patch.filePath,
     at: s.updatedAt,
   });
-  // Refresh LRU position — Map preserves insertion order, so re-set moves
-  // this session to the end.
-  sessions.delete(id);
-  sessions.set(id, s);
+  // Upsert rather than throw: the OpenAI call between getSession() and here
+  // can take 30–60s, during which the TTL sweep or LRU eviction may have
+  // dropped this session. The caller holds a fully valid session object and
+  // the edit has already been paid for — re-inserting loses nothing.
+  // Exception: a session the user explicitly ended stays ended.
+  // (Re-setting also refreshes the LRU position; Map preserves insertion order.)
+  if (!endedSessions.has(s.id)) {
+    sessions.delete(s.id);
+    sessions.set(s.id, s);
+    evictToCap(MAX_SESSIONS);
+  }
   return s;
 }
 
 export function endSession(id: string): boolean {
-  return sessions.delete(id);
+  const existed = sessions.delete(id);
+  if (existed) {
+    endedSessions.add(id);
+    while (endedSessions.size > ENDED_TOMBSTONE_MAX) {
+      const eldest = endedSessions.values().next().value;
+      if (eldest === undefined) break;
+      endedSessions.delete(eldest);
+    }
+  }
+  return existed;
 }
 
 export function listSessions(): EditSession[] {

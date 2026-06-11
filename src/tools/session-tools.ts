@@ -4,17 +4,10 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { type OutputFormat } from "../constants.js";
 import { describeOpenAIError, getClient } from "../openai-client.js";
-import {
-  editViaDirectEndpoint,
-  editViaResponses,
-  usingDirectEdits,
-} from "../utils/edit-via-responses.js";
+import { performEdit } from "../utils/edit-via-responses.js";
 import { log } from "../utils/logger.js";
 import { resolveOutputDir } from "../utils/output-dir.js";
 import { buildImageResult } from "../utils/result-builder.js";
-
-type EditSize = "1024x1024" | "1024x1536" | "1536x1024" | "auto";
-type EditQuality = "low" | "medium" | "high" | "auto";
 import {
   createSession,
   endSession,
@@ -103,32 +96,28 @@ function registerStart(server: McpServer): void {
         const quality = args.quality ?? "auto";
         const background = args.background ?? "auto";
 
-        const uploadables = await Promise.all(args.images.map((s) => loadImage(s)));
-        const mask = args.mask ? await loadMask(args.mask) : undefined;
-
-        const useDirect = usingDirectEdits();
+        const [uploadables, mask] = await Promise.all([
+          Promise.all(args.images.map((s) => loadImage(s))),
+          args.mask ? loadMask(args.mask) : undefined,
+        ]);
 
         log.info("start_edit_session", {
           promptPreview: args.prompt.slice(0, 80),
           inputCount: args.images.length,
-          route: useDirect ? "direct" : "responses",
         });
 
         const client = getClient();
-        const editParams = {
+        const { response: res, route } = await performEdit(client, {
           prompt: args.prompt,
           images: uploadables,
           mask,
-          size: sizeCheck.canonical as EditSize,
-          quality: quality as EditQuality,
+          size: sizeCheck.canonical,
+          quality,
           background,
           output_format: args.output_format,
           output_compression: args.output_compression,
           user: args.user,
-        };
-        const res = useDirect
-          ? await editViaDirectEndpoint(client, editParams)
-          : await editViaResponses(client, editParams);
+        });
 
         const built = buildImageResult({
           response: res,
@@ -140,6 +129,7 @@ function registerStart(server: McpServer): void {
           requestedN: 1,
           requestedFormat: outputFormat,
           prompt: args.prompt,
+          route,
           label: "Started edit session",
         });
 
@@ -219,21 +209,19 @@ function registerContinue(server: McpServer): void {
         const prevFile = await toFile(buf, `session-${session.id}-prev.${ext}`, { type: session.lastImageMime });
         const background = args.background ?? "auto";
 
-        const useDirect = usingDirectEdits();
         const client = getClient();
-        const editParams = {
+        const { response: res, route } = await performEdit(client, {
           prompt: args.prompt,
           images: [prevFile],
-          size: sizeCheck.canonical as EditSize,
-          quality: quality as EditQuality,
+          size: sizeCheck.canonical,
+          quality,
           background,
-          output_format: args.output_format,
+          // Inherit the session's format when the caller doesn't override it,
+          // so a webp session doesn't silently flip back to png mid-stream.
+          output_format: outputFormat,
           output_compression: args.output_compression,
           user: args.user,
-        };
-        const res = useDirect
-          ? await editViaDirectEndpoint(client, editParams)
-          : await editViaResponses(client, editParams);
+        });
 
         const built = buildImageResult({
           response: res,
@@ -245,11 +233,12 @@ function registerContinue(server: McpServer): void {
           requestedN: 1,
           requestedFormat: outputFormat,
           prompt: args.prompt,
+          route,
           label: `Session ${session.id} — turn ${session.turnCount + 1}`,
         });
 
         const saved = built.saved[0]!;
-        const updatedSession = updateSession(session.id, {
+        const updatedSession = updateSession(session, {
           prompt: args.prompt,
           base64: saved.base64,
           mime: saved.mimeType,

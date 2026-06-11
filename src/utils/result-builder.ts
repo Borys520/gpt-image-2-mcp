@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ImagesResponse } from "openai/resources/images";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { MODEL_ID, type OutputFormat } from "../constants.js";
+import { MODEL_ID, type EditRoute, type OutputFormat } from "../constants.js";
 import { ensureDir } from "./output-dir.js";
 import { makeFilename } from "./filename.js";
 import { estimateCostFromUsage, formatUsd, type Usage } from "./cost.js";
@@ -30,6 +30,10 @@ export interface BuildResultOptions {
   label?: string;
   /** Include full-image base64 as inline ImageContent blocks in the result. */
   includeInlineImages?: boolean;
+  /** Which API route served an edit ("direct" /v1/images/edits vs "responses" fallback). */
+  route?: EditRoute;
+  /** Caveats surfaced to the caller in both the text summary and structuredContent. */
+  notes?: string[];
 }
 
 export interface BuiltResult {
@@ -55,6 +59,9 @@ export function buildImageResult(opts: BuildResultOptions): BuiltResult {
   const outputFormat: OutputFormat = (response.output_format ?? opts.requestedFormat) as OutputFormat;
   const mimeType = `image/${outputFormat}`;
 
+  // Suffix variants by what actually came back, not requestedN — a fallback
+  // route may return fewer images than requested.
+  const multi = response.data.length > 1;
   const saved: SavedImage[] = response.data.map((img, idx) => {
     if (!img.b64_json) {
       throw new Error(
@@ -66,11 +73,7 @@ export function buildImageResult(opts: BuildResultOptions): BuiltResult {
     const filename = makeFilename(
       opts.filenamePrefix,
       outputFormat,
-      opts.filenameExtra && opts.requestedN === 1
-        ? opts.filenameExtra
-        : opts.requestedN > 1
-          ? `${opts.filenameExtra ?? "n"}-${idx + 1}`
-          : null,
+      multi ? `${opts.filenameExtra ?? "n"}-${idx + 1}` : (opts.filenameExtra ?? null),
     );
     const filePath = path.join(opts.outputDir, filename);
     fs.writeFileSync(filePath, buf);
@@ -87,6 +90,15 @@ export function buildImageResult(opts: BuildResultOptions): BuiltResult {
   const usage = (response.usage ?? undefined) as Usage | undefined;
   const costUsd = estimateCostFromUsage(usage);
 
+  // Route-derived caveats live here so every consumer (text + structured)
+  // gets the same story; callers only add call-specific notes.
+  const notes = [...(opts.notes ?? [])];
+  if (opts.route === "responses") {
+    notes.push(
+      "Cost estimate is undercounted — the Responses-API fallback bills the image tool separately from the reported host-model tokens.",
+    );
+  }
+
   const inline = opts.includeInlineImages !== false;
   const content: CallToolResult["content"] = [];
   if (inline) {
@@ -94,7 +106,7 @@ export function buildImageResult(opts: BuildResultOptions): BuiltResult {
       content.push({ type: "image", data: s.base64, mimeType: s.mimeType });
     }
   }
-  content.push({ type: "text", text: summarize(opts, saved, usage, costUsd) });
+  content.push({ type: "text", text: summarize(opts, saved, usage, costUsd, notes) });
 
   return {
     result: {
@@ -122,6 +134,8 @@ export function buildImageResult(opts: BuildResultOptions): BuiltResult {
         })),
         usage: usage ?? null,
         cost_usd_estimated: costUsd,
+        ...(opts.route ? { route: opts.route } : {}),
+        ...(notes.length ? { notes } : {}),
       },
     },
     saved,
@@ -135,11 +149,12 @@ function summarize(
   saved: SavedImage[],
   usage: Usage | undefined,
   costUsd: number | null,
+  notes: string[],
 ): string {
   const header = opts.label ?? (saved.length === 1 ? "Generated 1 image" : `Generated ${saved.length} images`);
   const lines: string[] = [`${header} with ${MODEL_ID}.`];
   lines.push(
-    `• Applied: size=${opts.requestedSize}, quality=${opts.requestedQuality}, format=${opts.requestedFormat}${usage ? `` : ""}`,
+    `• Applied: size=${opts.requestedSize}, quality=${opts.requestedQuality}, format=${opts.requestedFormat}`,
   );
   lines.push(`• Saved to: ${opts.outputDir}`);
   for (const s of saved) {
@@ -153,6 +168,9 @@ function summarize(
   }
   if (costUsd != null) {
     lines.push(`• Estimated cost: ${formatUsd(costUsd)}`);
+  }
+  for (const note of notes) {
+    lines.push(`• ${note}`);
   }
   return lines.join("\n");
 }

@@ -26,6 +26,10 @@ export type Background = (typeof BACKGROUNDS)[number];
 export const MODERATION_LEVELS = ["auto", "low"] as const;
 export type Moderation = (typeof MODERATION_LEVELS)[number];
 
+/** Which API path served an edit: the canonical endpoint or the Responses-API fallback. */
+export const EDIT_ROUTES = ["direct", "responses"] as const;
+export type EditRoute = (typeof EDIT_ROUTES)[number];
+
 export const MAX_EDGE_PX = 3840;
 export const MIN_TOTAL_PIXELS = 655_360;
 export const MAX_TOTAL_PIXELS = 8_294_400;
