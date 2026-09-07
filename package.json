@@ -1,6 +1,6 @@
 {
   "name": "gpt-image-2-mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "MCP server exposing OpenAI's gpt-image-2 for image generation and iterative editing.",
   "license": "MIT",
   "type": "module",
@@ -20,7 +20,7 @@
     "start": "node build/index.js",
     "inspect": "npx -y @modelcontextprotocol/inspector node build/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/cost.test.ts tests/edit-route.test.ts tests/filename.test.ts tests/path-guard.test.ts tests/schemas.test.ts tests/session-store.test.ts tests/session-store-env.test.ts tests/session-store-evict.test.ts tests/size-validator.test.ts",
+    "test": "node --import tsx --test tests/background-validator.test.ts tests/cost.test.ts tests/edit-route.test.ts tests/filename.test.ts tests/path-guard.test.ts tests/schemas.test.ts tests/session-store.test.ts tests/session-store-env.test.ts tests/session-store-evict.test.ts tests/size-validator.test.ts",
     "prepublishOnly": "pnpm run typecheck && pnpm run test && pnpm run build"
   },
   "keywords": [
@@ -32,16 +32,16 @@
     "image-generation"
   ],
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "openai": "^6.42.0",
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "openai": "^7.10.0",
     "zod": "^3.23.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.0",
     "typescript": "^5.6.0"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   }
 }

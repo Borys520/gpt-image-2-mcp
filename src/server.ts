@@ -45,7 +45,7 @@ export function createServer(): McpServer {
           "",
           "Size defaults to \"auto\". Custom sizes must be multiples of 16 per edge, max edge 3840px, aspect ratio within 1:3–3:1, total pixels 655,360–8,294,400.",
           "",
-          "gpt-image-2 does NOT support transparent backgrounds. For transparent PNGs, a different model is required.",
+          'Transparent backgrounds are supported (since 2026-08-20, preview): pass background: "transparent" with output_format "png" or "webp". "jpeg" has no alpha channel and is rejected.',
         ].join("\n"),
     },
   );

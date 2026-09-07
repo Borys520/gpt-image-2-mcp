@@ -1,6 +1,21 @@
 # gpt_image_2_mcp — Research Brief
 
 > Compiled 2026-04-22, one day after `gpt-image-2` shipped. This is the reference for the build phase — every parameter, limit, and design decision captured here is sourced from OpenAI docs, the openai-node SDK source, and the MCP TypeScript SDK docs. When the SDK and the OpenAI platform docs disagree, the platform guide wins (the SDK lags behind by one release).
+>
+> **Last re-verified against the live API and OpenAI docs on 2026-09-07** (for release 0.4.0). Changes since launch are listed in §0; the body below is kept current rather than frozen.
+
+---
+
+## 0. What changed after launch
+
+| Date | Change | Effect here |
+|---|---|---|
+| between 2026-04-27 and 2026-05-09 | `POST /v1/images/edits` stopped rejecting `gpt-image-2`. Silent fix, no changelog entry; verified live 2026-06-11. | 0.3.0 made the direct endpoint the default again; the Responses route became an auto-fallback. |
+| 2026-06-04 | Moderation **scores** added to the Responses and Chat Completions APIs (pass a `moderation` object, get results for input and output). | **Not applicable.** The Images API `moderation` parameter is still the `"auto" \| "low"` string. No change. |
+| 2026-08-20 | **Transparent backgrounds** available in preview for `gpt-image-2` and `gpt-image-2-2026-04-21`, on both the Images API and the Responses `image_generation` tool. | 0.4.0 added `transparent` to the background enum. Verified live 2026-09-07 on both `/v1/images/generations` and `/v1/images/edits`. |
+| ongoing | openai-node reached **v7** (7.10.0 on 2026-09-03); it requires Node ≥ 22. `gpt-image-2` and `gpt-image-2-2026-04-21` are now first-class members of `ImageModel`. | 0.4.0 bumped to `openai@^7`, `engines.node` to `>=22`, and dropped Node 20 from CI. |
+
+Checked on 2026-09-07 and **unchanged**: token and per-image pricing, custom-size constraints, rate limits, the 16-image edit ceiling, `revised_prompt` remaining DALL·E 3 only, and the absence of any successor model (`gpt-image-2` has no `shutdown_date`; `chatgpt-image-latest` is a legacy alias OpenAI steers away from).
 
 ---
 
@@ -40,7 +55,7 @@ All fields except `prompt` are optional. Defaults noted.
 | `n` | int | 1 | 1–10 |
 | `size` | string | `auto` | `auto`, `1024x1024`, `1536x1024`, `1024x1536`, **or any custom WxH** meeting constraints below |
 | `quality` | string | `auto` | `low`, `medium`, `high`, `auto` |
-| `background` | string | `auto` | `opaque`, `auto` — **`transparent` NOT supported on gpt-image-2** (use gpt-image-1.5 for transparent PNGs) |
+| `background` | string | `auto` | `transparent`, `opaque`, `auto`. **`transparent` added 2026-08-20 (preview)** — requires `output_format` `png` or `webp`; with `jpeg` the API returns `400 invalid_transparent_background_output_format` ("Transparent background is not supported for JPEG output format") |
 | `output_format` | string | `png` | `png`, `jpeg`, `webp` |
 | `output_compression` | int 0–100 | 100 | webp/jpeg only |
 | `moderation` | string | `auto` | `auto` (stricter), `low` (looser) |
@@ -60,7 +75,7 @@ All fields except `prompt` are optional. Defaults noted.
 
 Common sizes: 1024×1024, 2048×2048, 1536×1024, 2048×1152, 3840×2160, 1024×1536, 2160×3840.
 
-> ⚠️ "Outputs above 2K are still in beta and may produce inconsistent results."
+> ⚠️ The guide now words this as: outputs above **2560×1440** are experimental and may be inconsistent. (At launch the same caveat read "above 2K … still in beta".)
 
 ### 1.4 Edit parameters (`/v1/images/edits`)
 
@@ -72,6 +87,8 @@ Same as generations, plus:
 | `mask` | PNG file | Fully transparent regions (alpha=0) mark editable areas. Applied to the **first** `image`. Must match dimensions of first image. < 4MB. |
 
 Quality options for edits: `standard`, `low`, `medium`, `high`, `auto` (default). Size options same as generate minus 256x256/512x512.
+
+`background: "transparent"` works on edits too (verified live 2026-09-07: the response echoed `background: "transparent"` and returned an RGBA PNG). `moderation` is **not** an edit parameter — it exists only on `ImageGenerateParamsBase`, so don't forward it. `input_fidelity` exists in the SDK but must be omitted for gpt-image-2, which always processes inputs at high fidelity.
 
 ### 1.5 Response schema
 
@@ -99,9 +116,10 @@ Quality options for edits: `standard`, `low`, `medium`, `high`, `auto` (default)
 
 ### 1.6 Pricing
 
-**Token pricing (per 1M tokens):**
+**Token pricing (per 1M tokens)** — re-checked 2026-09-07, unchanged since launch:
 - Image: $8.00 input / $2.00 cached input / $30.00 output
 - Text:  $5.00 input / $1.25 cached input / $10.00 output
+- Batch API: exactly half of each of the above. Not used by this server — the Batch API is asynchronous and an MCP tool call is synchronous.
 
 **Approximate per-image pricing (verified from guide):**
 
@@ -147,17 +165,20 @@ Edit variants: `image_edit.partial_image`, `image_edit.completed`.
 
 ## 2. openai-node SDK — usage patterns
 
-Package: `openai` (latest v6.x).
+Package: `openai` — **v7.x** since 0.4.0 (v7 requires Node ≥ 22).
 
-### 2.1 Key caveat
+### 2.1 Key caveat — resolved
 
-The SDK's `ImageModel` union:
+The launch-day SDK omitted `gpt-image-2` from its `ImageModel` union, so the server passed the id as a plain string. That is fixed. As of 7.10.0:
 
 ```ts
-export type ImageModel = 'gpt-image-1.5' | 'dall-e-2' | 'dall-e-3' | 'gpt-image-1' | 'gpt-image-1-mini';
+export type ImageModel = 'gpt-image-1' | 'gpt-image-1-mini' | 'gpt-image-2' | 'gpt-image-2-2026-04-21'
+  | 'gpt-image-1.5' | 'chatgpt-image-latest' | 'dall-e-2' | 'dall-e-3';
 ```
 
-**Does not yet list `gpt-image-2`** (the SDK lags the launch by a day). But the `model` param type is `(string & {}) | ImageModel | null`, so we pass `"gpt-image-2"` as a plain string — fully functional, just not in autocomplete.
+Custom `WxH` sizes are typed as `(string & {})`, so no casts are needed there either. Both string casts were removed in 0.3.0.
+
+**v6 → v7 migration notes that matter here** (nothing in this list required a code change — verified by typecheck and full test run): `Uploadable` and `toFile` are still exported from the package root; `APIError` still comes from the root; `openai/resources/images` and `openai/resources/responses/responses` are unchanged paths; `del()` → `delete()` does not affect `client.files.delete`, which was already named that way. The real cost of v7 is the Node floor.
 
 ### 2.2 Generate
 

@@ -28,7 +28,7 @@ export const sizeField = z
   .string()
   .default("auto")
   .describe(
-    'Output dimensions. "auto" (default), one of the presets "1024x1024", "1536x1024", "1024x1536", or a custom "WxH" where both edges are multiples of 16, max edge ≤ 3840px, aspect ratio within 1:3–3:1, and total pixels 655,360–8,294,400. Outputs above 2K are beta.',
+    'Output dimensions. "auto" (default), one of the presets "1024x1024", "1536x1024", "1024x1536", or a custom "WxH" where both edges are multiples of 16, max edge ≤ 3840px, aspect ratio within 1:3–3:1, and total pixels 655,360–8,294,400. Outputs above 2560x1440 are experimental.',
   );
 
 export const qualityField = z
@@ -50,7 +50,9 @@ export const backgroundField = z
   .enum(BACKGROUNDS)
   .default("auto")
   .describe(
-    'Background behavior. "opaque" forces a filled background; "auto" lets the model pick. gpt-image-2 does NOT support transparent backgrounds — use a different model for that.',
+    'Background behavior. "auto" (default) lets the model pick; "opaque" forces a filled background; ' +
+      '"transparent" produces an alpha channel — supported on gpt-image-2 since 2026-08-20 (OpenAI still ' +
+      'labels it preview) and requires output_format "png" or "webp" ("jpeg" is rejected).',
   );
 
 // Deliberately .optional() rather than .default("png"): the MCP SDK fills
@@ -62,6 +64,7 @@ export const outputFormatField = z
   .optional()
   .describe(
     'File format. "png" (default, lossless), "jpeg" (smaller, lossy), "webp" (best compression). ' +
+      'Only "png" and "webp" can carry a transparent background. ' +
       "When omitted on continue_edit_session, the session's current format is kept.",
   );
 

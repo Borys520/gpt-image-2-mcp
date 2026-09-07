@@ -20,8 +20,16 @@ export type Quality = (typeof QUALITY_LEVELS)[number];
 export const OUTPUT_FORMATS = ["png", "jpeg", "webp"] as const;
 export type OutputFormat = (typeof OUTPUT_FORMATS)[number];
 
-export const BACKGROUNDS = ["auto", "opaque"] as const;
+export const BACKGROUNDS = ["auto", "opaque", "transparent"] as const;
 export type Background = (typeof BACKGROUNDS)[number];
+
+/**
+ * Output formats that can carry an alpha channel. Asking for
+ * `background: "transparent"` with `jpeg` is rejected by the API with
+ * `invalid_transparent_background_output_format`; we catch it client-side
+ * so the caller gets a clear, actionable message instead of a raw 400.
+ */
+export const TRANSPARENCY_CAPABLE_FORMATS = ["png", "webp"] as const;
 
 export const MODERATION_LEVELS = ["auto", "low"] as const;
 export type Moderation = (typeof MODERATION_LEVELS)[number];
@@ -31,6 +39,8 @@ export const EDIT_ROUTES = ["direct", "responses"] as const;
 export type EditRoute = (typeof EDIT_ROUTES)[number];
 
 export const MAX_EDGE_PX = 3840;
+/** Above this pixel count OpenAI labels outputs "experimental" (guide, 2026-09). */
+export const EXPERIMENTAL_ABOVE_PIXELS = 2560 * 1440;
 export const MIN_TOTAL_PIXELS = 655_360;
 export const MAX_TOTAL_PIXELS = 8_294_400;
 export const EDGE_STEP = 16;

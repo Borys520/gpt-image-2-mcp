@@ -17,7 +17,7 @@ Every generated image is **saved to disk** and **returned inline** so the callin
 
 ## Requirements
 
-- Node.js ≥ 20
+- Node.js ≥ 22 (required by `openai` v7)
 - An OpenAI API key on an org with `gpt-image-2` access (Organization Verification may be required)
 
 ## Install
@@ -134,13 +134,24 @@ Default is `auto` (the model picks). You can pass:
 - A preset: `1024x1024`, `1536x1024`, `1024x1536`
 - Any custom `WxH` where:
   - Both edges are multiples of 16
-  - Max edge ≤ 3840px (outputs above 2K are beta)
+  - Max edge ≤ 3840px (OpenAI labels outputs above 2560×1440 experimental; those still generate, and the tool result carries a note saying so)
   - Aspect ratio within 1:3 and 3:1
   - Total pixels between 655,360 and 8,294,400
 
 Invalid sizes fail **before** the API call with a clear error — no wasted requests.
 
-**`background: "transparent"` is NOT supported by gpt-image-2.** Use a model that supports it if you need alpha.
+## Transparent backgrounds
+
+Pass `background: "transparent"` to any generate or edit tool to get an alpha channel.
+
+OpenAI added transparency to gpt-image-2 on 2026-08-20 and still labels it **preview**. Two rules:
+
+- `output_format` must be `png` or `webp`. JPEG has no alpha channel, and the API rejects the combination with `400 invalid_transparent_background_output_format`. This server checks it first and returns a clear tool error instead.
+- On `continue_edit_session` the check uses the **effective** format — if you omit `output_format`, the session's own format applies, so a JPEG session rejects a transparent request rather than failing at OpenAI.
+
+The other two values are unchanged: `auto` (default, model decides) and `opaque` (always filled).
+
+> Versions ≤ 0.3.0 of this server refused `transparent` outright, because gpt-image-2 genuinely did not support it before 2026-08-20.
 
 ## Iterative editing example
 

@@ -3,6 +3,60 @@
 All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] — 2026-09-07
+
+### Added
+
+- **Transparent backgrounds.** OpenAI enabled them for `gpt-image-2` on
+  2026-08-20 (still labelled preview); `background: "transparent"` is now a
+  valid value on `generate_image`, `edit_image`, `start_edit_session` and
+  `continue_edit_session`. Verified live on 2026-09-07 against both
+  `/v1/images/generations` and `/v1/images/edits` — the response echoes
+  `background: "transparent"` and the file comes back RGBA.
+- A client-side check for the one combination the API refuses: transparency
+  needs `png` or `webp`, and `jpeg` earns a
+  `400 invalid_transparent_background_output_format`. The tool now returns a
+  tool-level error naming the fix instead of surfacing a raw HTTP error. On
+  `continue_edit_session` the check runs against the *effective* format, so a
+  jpeg session that inherits its format is caught too.
+- Sizes above 2560×1440 now carry a note in the result (text summary and
+  `structuredContent.notes`) saying OpenAI considers that range experimental.
+  They still generate — this is information, not a new restriction.
+- Unit tests for the background/format rule, the experimental-size note, and
+  the widened background enum.
+
+### Changed
+
+- **`openai` bumped to `^7.10.0`** (from `^6.42.0`). v7 requires Node ≥ 22, so
+  `engines.node` is now `>=22` and CI runs Node 22 and 24 instead of 20 and 22
+  (Node 20 is past end-of-life). No source change was needed: `toFile`,
+  `Uploadable` and `APIError` are still root exports, and the
+  `openai/resources/*` paths are unchanged.
+- `@modelcontextprotocol/sdk` bumped to `^1.30.0` (from `^1.29.0`). No
+  breaking changes; the separate `@modelcontextprotocol/server` v2 package is
+  a different distribution and is not used here.
+- Documentation corrected throughout — README, `RESEARCH.md`, the server
+  instructions block and the tool descriptions all previously stated that
+  gpt-image-2 could not do transparency, which stopped being true on
+  2026-08-20. `RESEARCH.md` gained a "what changed after launch" section so
+  the drift is legible.
+- The "outputs above 2K are beta" wording became "above 2560×1440 are
+  experimental", matching OpenAI's current guide.
+
+### Notes
+
+- **`zod` deliberately stays on v3**, even though both `@modelcontextprotocol/sdk`
+  and `openai` declare `^3.25 || ^4.0`. Under zod 4 the SDK emits tool input
+  schemas *without* `additionalProperties: false` — verified by diffing the
+  `tools/list` output of an otherwise identical build. That silently loosens
+  the published contract for every tool, with no benefit to this server, so
+  v3 stays until the SDK's zod-4 conversion preserves it.
+- TypeScript stays on 5.x: 7.0.2 cannot resolve `@types/node` under this
+  project's `module: Node16` setup and fails the typecheck outright.
+- The Images API `moderation` parameter stays the `"auto" | "low"` string —
+  the moderation *scores* object added on 2026-06-04 belongs to the Responses
+  and Chat Completions APIs, not to `/v1/images/*`.
+
 ## [0.3.0] — 2026-06-11
 
 ### Changed

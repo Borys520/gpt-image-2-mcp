@@ -4,6 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { type OutputFormat } from "../constants.js";
 import { describeOpenAIError, getClient } from "../openai-client.js";
+import { validateBackground } from "../utils/background-validator.js";
 import { performEdit } from "../utils/edit-via-responses.js";
 import { log } from "../utils/logger.js";
 import { resolveOutputDir } from "../utils/output-dir.js";
@@ -96,6 +97,9 @@ function registerStart(server: McpServer): void {
         const quality = args.quality ?? "auto";
         const background = args.background ?? "auto";
 
+        const bgCheck = validateBackground({ background, effectiveFormat: outputFormat });
+        if (!bgCheck.ok) return toolError(bgCheck.error);
+
         const [uploadables, mask] = await Promise.all([
           Promise.all(args.images.map((s) => loadImage(s))),
           args.mask ? loadMask(args.mask) : undefined,
@@ -130,6 +134,7 @@ function registerStart(server: McpServer): void {
           requestedFormat: outputFormat,
           prompt: args.prompt,
           route,
+          ...(sizeCheck.note ? { notes: [sizeCheck.note] } : {}),
           label: "Started edit session",
         });
 
@@ -197,6 +202,13 @@ function registerContinue(server: McpServer): void {
         if (!sizeCheck.ok) return toolError(sizeCheck.error);
         const outputFormat = (args.output_format ?? session.outputFormat) as OutputFormat;
         const quality = args.quality ?? "auto";
+        const background = args.background ?? "auto";
+
+        // Checked against the *effective* format: when the caller omits
+        // output_format the session's own format applies, so a jpeg session
+        // asked for a transparent background fails here rather than at OpenAI.
+        const bgCheck = validateBackground({ background, effectiveFormat: outputFormat });
+        if (!bgCheck.ok) return toolError(bgCheck.error);
 
         log.info("continue_edit_session", {
           session_id: session.id,
@@ -207,7 +219,6 @@ function registerContinue(server: McpServer): void {
         const buf = Buffer.from(session.lastImageBase64, "base64");
         const ext = session.outputFormat;
         const prevFile = await toFile(buf, `session-${session.id}-prev.${ext}`, { type: session.lastImageMime });
-        const background = args.background ?? "auto";
 
         const client = getClient();
         const { response: res, route } = await performEdit(client, {
@@ -234,6 +245,7 @@ function registerContinue(server: McpServer): void {
           requestedFormat: outputFormat,
           prompt: args.prompt,
           route,
+          ...(sizeCheck.note ? { notes: [sizeCheck.note] } : {}),
           label: `Session ${session.id} — turn ${session.turnCount + 1}`,
         });
 

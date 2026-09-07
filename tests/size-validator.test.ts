@@ -3,6 +3,23 @@ import assert from "node:assert/strict";
 import { validateSize } from "../src/utils/size-validator.js";
 
 describe("validateSize", () => {
+  it("flags sizes above 2560x1440 as experimental without rejecting them", () => {
+    const r = validateSize("3840x2160");
+    assert.equal(r.ok, true);
+    if (r.ok) {
+      assert.equal(r.canonical, "3840x2160");
+      assert.match(r.note ?? "", /experimental/);
+    }
+  });
+
+  it("attaches no note to ordinary sizes", () => {
+    for (const s of ["1024x1024", "2048x1152", "auto"]) {
+      const r = validateSize(s);
+      assert.equal(r.ok, true);
+      if (r.ok) assert.equal(r.note, undefined, `${s} should carry no note`);
+    }
+  });
+
   it("accepts the preset sizes", () => {
     for (const s of ["auto", "1024x1024", "1536x1024", "1024x1536"]) {
       const r = validateSize(s);

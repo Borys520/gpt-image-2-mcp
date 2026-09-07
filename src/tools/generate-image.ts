@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { MODEL_ID, type OutputFormat } from "../constants.js";
 import { describeOpenAIError, getClient } from "../openai-client.js";
+import { validateBackground } from "../utils/background-validator.js";
 import { approximateCost, formatUsd } from "../utils/cost.js";
 import { log } from "../utils/logger.js";
 import { resolveOutputDir } from "../utils/output-dir.js";
@@ -46,7 +47,8 @@ export function registerGenerateImage(server: McpServer): void {
         "Generate an image from a text prompt using OpenAI's gpt-image-2 model. " +
         "The image is written to disk and also returned inline so you can see it. " +
         "gpt-image-2 handles photoreal, illustrations, infographics, multilingual text (incl. CJK), " +
-        "and complex structured visuals. It does NOT support transparent backgrounds. " +
+        'and complex structured visuals. Transparent backgrounds are supported via background: "transparent" ' +
+        '(png/webp output only). ' +
         'Sizes accept presets or any custom "WxH" where edges are multiples of 16, max edge 3840px, ' +
         "aspect ratio within 1:3–3:1, total pixels 655K–8.29M.",
       inputSchema,
@@ -69,6 +71,13 @@ export function registerGenerateImage(server: McpServer): void {
         const outputFormat = (args.output_format ?? "png") as OutputFormat;
         const quality = args.quality ?? "auto";
         const n = args.n ?? 1;
+        const background = args.background ?? "auto";
+
+        const bgCheck = validateBackground({ background, effectiveFormat: outputFormat });
+        if (!bgCheck.ok) {
+          return toolError(bgCheck.error);
+        }
+        const notes = sizeCheck.note ? [sizeCheck.note] : undefined;
 
         const priceHint = approximateCost({ quality, size: sizeCheck.canonical, n });
         log.info("generate_image call", {
@@ -77,6 +86,7 @@ export function registerGenerateImage(server: McpServer): void {
           quality,
           n,
           outputFormat,
+          background,
           priceHint: formatUsd(priceHint),
         });
 
@@ -87,7 +97,7 @@ export function registerGenerateImage(server: McpServer): void {
           size: sizeCheck.canonical,
           quality,
           n,
-          background: args.background ?? "auto",
+          background,
           output_format: outputFormat,
           ...(args.output_compression != null ? { output_compression: args.output_compression } : {}),
           moderation: args.moderation ?? "auto",
@@ -104,6 +114,7 @@ export function registerGenerateImage(server: McpServer): void {
           requestedN: n,
           requestedFormat: outputFormat,
           prompt: args.prompt,
+          ...(notes ? { notes } : {}),
         });
         return built.result;
       } catch (err) {

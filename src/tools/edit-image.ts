@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { type OutputFormat } from "../constants.js";
 import { describeOpenAIError, getClient } from "../openai-client.js";
+import { validateBackground } from "../utils/background-validator.js";
 import { performEdit } from "../utils/edit-via-responses.js";
 import { loadImage, loadMask, validateEditImageCount } from "../utils/file-input.js";
 import { log } from "../utils/logger.js";
@@ -51,6 +52,7 @@ export function registerEditImage(server: McpServer): void {
         "(mask applies to the first image). Great for: swap backgrounds, retouch products, " +
         "combine multiple reference images into one composition, maintain a character across scenes. " +
         "gpt-image-2 always processes inputs at high fidelity (no input_fidelity knob needed). " +
+        'Pass background: "transparent" (with png/webp output) to cut the subject out onto alpha. ' +
         "The edited image is saved to disk and returned inline.",
       inputSchema,
       outputSchema: imageResultOutput,
@@ -73,6 +75,9 @@ export function registerEditImage(server: McpServer): void {
         const quality = args.quality ?? "auto";
         const background = args.background ?? "auto";
         const requestedN = args.n ?? 1;
+
+        const bgCheck = validateBackground({ background, effectiveFormat: outputFormat });
+        if (!bgCheck.ok) return toolError(bgCheck.error);
 
         log.info("edit_image call", {
           promptPreview: args.prompt.slice(0, 80),
@@ -108,6 +113,7 @@ export function registerEditImage(server: McpServer): void {
             ? `Requested n=${requestedN}, but the Responses-API fallback returns one image per call — produced 1. Re-run the tool for more variants.`
             : undefined;
         if (clampNote) log.warn(`edit_image: ${clampNote}`);
+        const notes = [sizeCheck.note, clampNote].filter((x): x is string => !!x);
 
         const built = buildImageResult({
           response: res,
@@ -120,7 +126,7 @@ export function registerEditImage(server: McpServer): void {
           requestedFormat: outputFormat,
           prompt: args.prompt,
           route,
-          notes: clampNote ? [clampNote] : undefined,
+          ...(notes.length ? { notes } : {}),
           label:
             route === "direct"
               ? requestedN === 1
