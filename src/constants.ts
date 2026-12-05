@@ -3,7 +3,18 @@
  * stay in sync with the model's published limits.
  */
 
-export const MODEL_ID = "gpt-image-2";
+export const DEFAULT_MODEL_ID = "gpt-image-2";
+
+/**
+ * The image model every call uses. `GPT_IMAGE_2_MODEL` selects a newer or
+ * sibling model in the same family (e.g. a point release) without a code
+ * change; unset, empty or whitespace falls back to the default.
+ */
+export function resolveModelId(env: NodeJS.ProcessEnv = process.env): string {
+  return env.GPT_IMAGE_2_MODEL?.trim() || DEFAULT_MODEL_ID;
+}
+
+export const MODEL_ID = resolveModelId();
 
 export const PRESET_SIZES = [
   "auto",

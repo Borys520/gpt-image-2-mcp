@@ -81,6 +81,7 @@ Launches the official inspector UI pointed at your local build.
 | `OPENAI_BASE_URL` |  | Override for proxies / enterprise routes |
 | `OPENAI_ORG_ID` |  | Forwarded as `organization` |
 | `OPENAI_PROJECT_ID` |  | Forwarded as `project` |
+| `GPT_IMAGE_2_MODEL` |  | Image model to call (default `gpt-image-2`). Use it to pick a newer model in the family without a code change. Size, quality and cost figures assume gpt-image-2's published limits and rates. To use two models side by side, register the server twice with different values. |
 | `GPT_IMAGE_2_OUTPUT_DIR` |  | Global default for where images are saved. Absolute paths used as-is, relative resolved from CWD. |
 | `GPT_IMAGE_2_MCP_DEBUG` |  | Set to `1` to emit verbose debug logs on stderr. |
 | `GPT_IMAGE_2_SESSION_MAX` |  | Max concurrent in-memory edit sessions, LRU-evicted beyond this (default 20; `0` = no cap). |
