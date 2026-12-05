@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `GPT_IMAGE_2_MODEL` env var selects the image model (default `gpt-image-2`),
+  so a newer model in the family can be used without a code change.
+
 ## [0.4.0] — 2026-09-07
 
 ### Added
