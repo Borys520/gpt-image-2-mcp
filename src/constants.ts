@@ -3,7 +3,12 @@
  * stay in sync with the model's published limits.
  */
 
-export const MODEL_ID = "gpt-image-2";
+/**
+ * The model every call uses. Switched 2026-12-15 from gpt-image-2 to gpt-image-2.5-sunburst (OpenAI's quality tier,
+ * #1 on the arena text-to-image board on 2026-12-08); transparent backgrounds and /v1/images/edits were checked on it
+ * that day. Same token prices as gpt-image-2 (OpenAI model page), so the estimates below still hold roughly.
+ */
+export const MODEL_ID = "gpt-image-2.5-sunburst";
 
 export const PRESET_SIZES = [
   "auto",

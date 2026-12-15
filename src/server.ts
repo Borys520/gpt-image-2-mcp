@@ -31,7 +31,7 @@ export function createServer(): McpServer {
     {
       instructions:
         [
-          "This server wraps OpenAI's gpt-image-2 image model.",
+          "This server wraps OpenAI's image model gpt-image-2.5-sunburst (the server keeps its gpt-image-2 name).",
           "",
           "Tools:",
           "  • generate_image              — text → image",
