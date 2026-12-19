@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ImagesResponse } from "openai/resources/images";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { MODEL_ID, type EditRoute, type OutputFormat } from "../constants.js";
+import { type EditRoute, type ImageModelId, type OutputFormat } from "../constants.js";
+import { mimeTypeFor } from "./model-options.js";
 import { ensureDir } from "./output-dir.js";
 import { makeFilename } from "./filename.js";
 import { estimateCostFromUsage, formatUsd, type Usage } from "./cost.js";
@@ -18,6 +19,8 @@ export interface SavedImage {
 
 export interface BuildResultOptions {
   response: ImagesResponse;
+  /** The model the request asked for; the response's own `model` (often a dated snapshot) wins when present. */
+  model: ImageModelId;
   outputDir: string;
   filenamePrefix: "image" | "edit" | "session";
   filenameExtra?: string | null;
@@ -57,7 +60,8 @@ export function buildImageResult(opts: BuildResultOptions): BuiltResult {
   ensureDir(opts.outputDir);
 
   const outputFormat: OutputFormat = (response.output_format ?? opts.requestedFormat) as OutputFormat;
-  const mimeType = `image/${outputFormat}`;
+  const mimeType = mimeTypeFor(outputFormat);
+  const model = response.model ?? opts.model;
 
   // Suffix variants by what actually came back, not requestedN — a fallback
   // route may return fewer images than requested.
@@ -65,7 +69,7 @@ export function buildImageResult(opts: BuildResultOptions): BuiltResult {
   const saved: SavedImage[] = response.data.map((img, idx) => {
     if (!img.b64_json) {
       throw new Error(
-        `OpenAI response item ${idx} had no b64_json. gpt-image-2 should always return base64 — this is unexpected.`,
+        `OpenAI response item ${idx} had no b64_json. GPT Image models always return base64 — this is unexpected.`,
       );
     }
     const base64 = img.b64_json;
@@ -93,6 +97,12 @@ export function buildImageResult(opts: BuildResultOptions): BuiltResult {
   // Route-derived caveats live here so every consumer (text + structured)
   // gets the same story; callers only add call-specific notes.
   const notes = [...(opts.notes ?? [])];
+  const svgUsage = response.svg_usage;
+  if (svgUsage) {
+    notes.push(
+      `SVG author ${svgUsage.model} used ${svgUsage.total_tokens} tokens (billed at that model's rates, not included in the estimate).`,
+    );
+  }
   if (opts.route === "responses") {
     notes.push(
       "Cost estimate is undercounted — the Responses-API fallback bills the image tool separately from the reported host-model tokens.",
@@ -101,18 +111,19 @@ export function buildImageResult(opts: BuildResultOptions): BuiltResult {
 
   const inline = opts.includeInlineImages !== false;
   const content: CallToolResult["content"] = [];
-  if (inline) {
+  // SVG is markup, not an image block the client can render inline: return its path only.
+  if (inline && outputFormat !== "svg") {
     for (const s of saved) {
       content.push({ type: "image", data: s.base64, mimeType: s.mimeType });
     }
   }
-  content.push({ type: "text", text: summarize(opts, saved, usage, costUsd, notes) });
+  content.push({ type: "text", text: summarize(opts, model, saved, usage, costUsd, notes) });
 
   return {
     result: {
       content,
       structuredContent: {
-        model: MODEL_ID,
+        model,
         prompt: opts.prompt,
         requested: {
           size: opts.requestedSize,
@@ -133,6 +144,7 @@ export function buildImageResult(opts: BuildResultOptions): BuiltResult {
           mime_type: s.mimeType,
         })),
         usage: usage ?? null,
+        ...(svgUsage ? { svg_usage: svgUsage } : {}),
         cost_usd_estimated: costUsd,
         ...(opts.route ? { route: opts.route } : {}),
         ...(notes.length ? { notes } : {}),
@@ -146,13 +158,14 @@ export function buildImageResult(opts: BuildResultOptions): BuiltResult {
 
 function summarize(
   opts: BuildResultOptions,
+  model: string,
   saved: SavedImage[],
   usage: Usage | undefined,
   costUsd: number | null,
   notes: string[],
 ): string {
   const header = opts.label ?? (saved.length === 1 ? "Generated 1 image" : `Generated ${saved.length} images`);
-  const lines: string[] = [`${header} with ${MODEL_ID}.`];
+  const lines: string[] = [`${header} with ${model}.`];
   lines.push(
     `• Applied: size=${opts.requestedSize}, quality=${opts.requestedQuality}, format=${opts.requestedFormat}`,
   );

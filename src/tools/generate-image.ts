@@ -1,17 +1,22 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { MODEL_ID, type OutputFormat } from "../constants.js";
+import { DEFAULT_MODEL, type OutputFormat } from "../constants.js";
 import { describeOpenAIError, getClient } from "../openai-client.js";
 import { validateBackground } from "../utils/background-validator.js";
 import { approximateCost, formatUsd } from "../utils/cost.js";
 import { log } from "../utils/logger.js";
+import { modelRequestFields, validateModelOptions } from "../utils/model-options.js";
 import { resolveOutputDir } from "../utils/output-dir.js";
 import { buildImageResult } from "../utils/result-builder.js";
 import { validateSize } from "../utils/size-validator.js";
 import {
   backgroundField,
+  complexityField,
   filenamePrefixField,
+  frameCountField,
+  frameDurationField,
   imageResultOutput,
+  modelField,
   moderationField,
   nField,
   outputCompressionField,
@@ -20,18 +25,26 @@ import {
   promptField,
   qualityField,
   sizeField,
+  svgModelField,
+  svgReasoningEffortField,
   userField,
 } from "./schemas.js";
 import { toolError } from "./tool-error.js";
 
 const inputSchema = {
   prompt: promptField,
+  model: modelField,
   size: sizeField,
   quality: qualityField,
+  complexity: complexityField,
   n: nField,
   background: backgroundField,
   output_format: outputFormatField,
   output_compression: outputCompressionField,
+  frame_count: frameCountField,
+  frame_duration_ms: frameDurationField,
+  svg_model: svgModelField,
+  svg_reasoning_effort: svgReasoningEffortField,
   moderation: moderationField,
   output_dir: outputDirField,
   filename_prefix: filenamePrefixField,
@@ -44,11 +57,11 @@ export function registerGenerateImage(server: McpServer): void {
     {
       title: "Generate Image",
       description:
-        "Generate an image from a text prompt using OpenAI's gpt-image-2 model. " +
-        "The image is written to disk and also returned inline so you can see it. " +
-        "gpt-image-2 handles photoreal, illustrations, infographics, multilingual text (incl. CJK), " +
-        'and complex structured visuals. Transparent backgrounds are supported via background: "transparent" ' +
-        '(png/webp output only). ' +
+        "Generate an image from a text prompt with OpenAI's GPT Image models (pick one with `model`; " +
+        "default gpt-image-2.5-sunburst, the best quality). The image is written to disk and also returned inline so you can see it. " +
+        "Handles photoreal, illustrations, infographics, multilingual text (incl. CJK) and complex structured visuals. " +
+        'Transparent backgrounds via background: "transparent" (png/webp output only). ' +
+        'The 2.6 models can also return an animated GIF (output_format "gif") or vector SVG (output_format "svg"). ' +
         'Sizes accept presets or any custom "WxH" where edges are multiples of 16, max edge 3840px, ' +
         "aspect ratio within 1:3–3:1, total pixels 655K–8.29M.",
       inputSchema,
@@ -72,6 +85,22 @@ export function registerGenerateImage(server: McpServer): void {
         const quality = args.quality ?? "auto";
         const n = args.n ?? 1;
         const background = args.background ?? "auto";
+        const model = args.model ?? DEFAULT_MODEL;
+        const modelOptions = {
+          model,
+          outputFormat,
+          n,
+          complexity: args.complexity,
+          frameCount: args.frame_count,
+          frameDurationMs: args.frame_duration_ms,
+          svgModel: args.svg_model,
+          svgReasoningEffort: args.svg_reasoning_effort,
+          outputCompression: args.output_compression,
+        };
+        const optionsCheck = validateModelOptions(modelOptions);
+        if (!optionsCheck.ok) {
+          return toolError(optionsCheck.error);
+        }
 
         const bgCheck = validateBackground({ background, effectiveFormat: outputFormat });
         if (!bgCheck.ok) {
@@ -82,8 +111,10 @@ export function registerGenerateImage(server: McpServer): void {
         const priceHint = approximateCost({ quality, size: sizeCheck.canonical, n });
         log.info("generate_image call", {
           promptPreview: args.prompt.slice(0, 80),
+          model,
           size: sizeCheck.canonical,
           quality,
+          complexity: args.complexity,
           n,
           outputFormat,
           background,
@@ -92,7 +123,7 @@ export function registerGenerateImage(server: McpServer): void {
 
         const client = getClient();
         const res = await client.images.generate({
-          model: MODEL_ID,
+          model,
           prompt: args.prompt,
           size: sizeCheck.canonical,
           quality,
@@ -102,10 +133,12 @@ export function registerGenerateImage(server: McpServer): void {
           ...(args.output_compression != null ? { output_compression: args.output_compression } : {}),
           moderation: args.moderation ?? "auto",
           ...(args.user ? { user: args.user } : {}),
+          ...modelRequestFields(modelOptions),
         });
 
         const built = buildImageResult({
           response: res,
+          model,
           outputDir,
           filenamePrefix: "image",
           filenameExtra: args.filename_prefix,

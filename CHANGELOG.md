@@ -3,6 +3,40 @@
 All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] — 2026-12-19
+
+### Added
+
+- **Model choice per call.** `generate_image`, `edit_image` and `start_edit_session` take `model`:
+  `gpt-image-2.5-sunburst` (default, best quality), `gpt-image-2.5-flare`, `gpt-image-2.6-sunburst`,
+  `gpt-image-2.6-flare` (fastest). `continue_edit_session` keeps the session's model unless given one.
+  The result's `model` now reports what OpenAI actually served (often a dated snapshot).
+- `quality` values `xhigh` and `max`.
+- `complexity` (`low` / `medium` / `high`): planning effort, separate from quality.
+- GIF output on the 2.6 models (`output_format: "gif"`, `frame_count`, `frame_duration_ms`).
+- SVG output on the 2.6 models (`output_format: "svg"`, `svg_model` default `gpt-5.5`, `svg_reasoning_effort`).
+  The author model's tokens are returned as `svg_usage` and noted in the result; SVG is not sent inline.
+- `markup` on `edit_image`: a transparent PNG annotation layer over the first image (2.5 and 2.6).
+- Client-side checks with clear errors for the combinations the API refuses (GIF/SVG on 2.5 models,
+  compression on GIF/SVG, `n` > 1 for SVG, mask with GIF or with markup, GIF/SVG-only options on other formats).
+
+### Changed
+
+- `openai` bumped to `~7.77.0` (typed `complexity`, `markup`, GIF/SVG fields and the 2.5 / 2.6 model ids). 7.79.0 was
+  newer but still inside pnpm's minimum release age on 2026-12-19, so the lockfile stays on 7.77.0.
+- `prepublishOnly` runs the checks with `npm run`, so publishing works under pnpm 12 (which stops `pnpm run` on
+  ignored dependency build scripts).
+- The Responses-API fallback now refuses, with a clear error, edits it cannot do (2.6 models, markup, GIF, SVG)
+  instead of rerouting them.
+- The "verify your org has access" hint only appears for real model-access errors, not for every 400 that
+  mentions a model.
+- Edit sessions only offer png / jpeg / webp output (each turn feeds the last output back in).
+
+### Verified live on 2026-12-19
+
+All four models via `/v1/images/generations` and `/v1/images/edits`; transparent png on 2.6-flare; a 4-frame GIF,
+an SVG (author gpt-5.5), a markup edit and a two-turn session on 2.6-flare. Total test spend under $0.50.
+
 ## [0.4.0] — 2026-09-07
 
 ### Added

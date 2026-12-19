@@ -31,11 +31,16 @@ export function createServer(): McpServer {
     {
       instructions:
         [
-          "This server wraps OpenAI's image model gpt-image-2.5-sunburst (the server keeps its gpt-image-2 name).",
+          "This server wraps OpenAI's GPT Image models (it keeps its gpt-image-2 name). Pick one per call with `model`:",
+          "  • gpt-image-2.5-sunburst (default) — best overall quality",
+          "  • gpt-image-2.5-flare              — faster",
+          "  • gpt-image-2.6-sunburst           — newest, fine detail; also animated GIF and vector SVG output",
+          "  • gpt-image-2.6-flare              — fastest (about 6 s); also GIF and SVG",
+          'Quality "xhigh" and "max" give the finest detail at higher cost. `complexity` (low/medium/high) sets how much the model plans before drawing.',
           "",
           "Tools:",
           "  • generate_image              — text → image",
-          "  • edit_image                  — 1–8 input images (+ optional mask) → image",
+          "  • edit_image                  — 1–8 input images (+ optional mask, or a markup PNG with drawn notes) → image",
           "  • start_edit_session          — begin an iterative multi-turn edit",
           "  • continue_edit_session       — apply another refinement turn",
           "  • end_edit_session            — release a session",
@@ -45,7 +50,7 @@ export function createServer(): McpServer {
           "",
           "Size defaults to \"auto\". Custom sizes must be multiples of 16 per edge, max edge 3840px, aspect ratio within 1:3–3:1, total pixels 655,360–8,294,400.",
           "",
-          'Transparent backgrounds are supported (since 2026-08-20, preview): pass background: "transparent" with output_format "png" or "webp". "jpeg" has no alpha channel and is rejected.',
+          'Transparent backgrounds: pass background: "transparent" with output_format "png" or "webp". "jpeg" has no alpha channel and is rejected.',
         ].join("\n"),
     },
   );

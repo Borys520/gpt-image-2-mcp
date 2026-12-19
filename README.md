@@ -1,6 +1,26 @@
 # gpt-image-2-mcp
 
-An MCP server that exposes OpenAI's **gpt-image-2** (released 2026-04-21) to any MCP client — Claude Desktop, Claude Code, Cursor, MCP Inspector, etc.
+An MCP server that exposes OpenAI's **GPT Image** models to any MCP client — Claude Desktop, Claude Code, Cursor, MCP Inspector, etc. It started with `gpt-image-2` (2026-04-21) and keeps that name; since 0.5.0 every call can pick its model.
+
+## Models
+
+| `model` | Use it for |
+|---|---|
+| `gpt-image-2.5-sunburst` (default) | best overall quality (top of the arena text-to-image board, December 2026) |
+| `gpt-image-2.5-flare` | faster 2.5 tier |
+| `gpt-image-2.6-sunburst` | newest (2026-11-04), fine detail; also animated GIF and vector SVG output |
+| `gpt-image-2.6-flare` | fastest (about 6 s per image); also GIF and SVG |
+
+All four cost the same per token. `gpt-image-2` itself is deprecated by OpenAI (shutdown 2027-02-10) and is no longer offered here.
+
+Options that came with these models (all checked against the live API on 2026-12-19):
+
+- `quality`: `xhigh` and `max` on top of `low` / `medium` / `high` / `auto`.
+- `complexity`: `low` / `medium` / `high` — how much the model plans before drawing, separate from quality; the API default is `high`.
+- `output_format: "gif"` (2.6 only): animated GIF; `frame_count` 2–16 (default 9), `frame_duration_ms` (default 200). Size `auto` gives 512×512 frames.
+- `output_format: "svg"` (2.6 only, `n` = 1): the image model draws a reference image and a GPT text model writes the SVG. `svg_model` picks that author (default `gpt-5.5`), `svg_reasoning_effort` its effort. Its tokens come back as `svg_usage` and are not in `cost_usd_estimated`. SVG is returned as a file path, not an inline image.
+- `markup` on `edit_image` (2.5 and 2.6): a transparent PNG with arrows, circles or notes drawn over the first input image to show what to change. Same width and height as that image; cannot be combined with `mask`.
+- `continue_edit_session` keeps the session's model unless you pass another. Sessions stay on png / jpeg / webp, because each turn feeds the last output back in.
 
 Six tools:
 
@@ -144,7 +164,7 @@ Invalid sizes fail **before** the API call with a clear error — no wasted requ
 
 Pass `background: "transparent"` to any generate or edit tool to get an alpha channel.
 
-OpenAI added transparency to gpt-image-2 on 2026-08-20 and still labels it **preview**. Two rules:
+OpenAI added transparency to gpt-image-2 on 2026-08-20 (preview); the 2.5 and 2.6 models support it too (2.6-flare checked live on 2026-12-19). Two rules:
 
 - `output_format` must be `png` or `webp`. JPEG has no alpha channel, and the API rejects the combination with `400 invalid_transparent_background_output_format`. This server checks it first and returns a clear tool error instead.
 - On `continue_edit_session` the check uses the **effective** format — if you omit `output_format`, the session's own format applies, so a JPEG session rejects a transparent request rather than failing at OpenAI.

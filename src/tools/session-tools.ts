@@ -2,11 +2,12 @@ import { z } from "zod";
 import { toFile } from "openai";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { type OutputFormat } from "../constants.js";
+import { DEFAULT_MODEL, type OutputFormat } from "../constants.js";
 import { describeOpenAIError, getClient } from "../openai-client.js";
 import { validateBackground } from "../utils/background-validator.js";
 import { performEdit } from "../utils/edit-via-responses.js";
 import { log } from "../utils/logger.js";
+import { validateModelOptions } from "../utils/model-options.js";
 import { resolveOutputDir } from "../utils/output-dir.js";
 import { buildImageResult } from "../utils/result-builder.js";
 import {
@@ -20,16 +21,19 @@ import { loadImage, loadMask } from "../utils/file-input.js";
 import { validateSize } from "../utils/size-validator.js";
 import {
   backgroundField,
+  complexityField,
   editQualityField,
   endSessionOutput,
   filenamePrefixField,
   listSessionsOutput,
   maskField,
+  modelField,
   outputCompressionField,
   outputDirField,
-  outputFormatField,
   promptField,
   sessionImageResultOutput,
+  sessionModelField,
+  sessionOutputFormatField,
   sizeField,
   userField,
 } from "./schemas.js";
@@ -59,11 +63,13 @@ function registerStart(server: McpServer): void {
       .min(1)
       .max(8)
       .describe("1–8 input images to seed the session (same source formats as edit_image)."),
+    model: modelField,
     mask: maskField,
     size: sizeField,
     quality: editQualityField,
+    complexity: complexityField,
     background: backgroundField,
-    output_format: outputFormatField,
+    output_format: sessionOutputFormatField,
     output_compression: outputCompressionField,
     output_dir: outputDirField,
     filename_prefix: filenamePrefixField,
@@ -96,9 +102,19 @@ function registerStart(server: McpServer): void {
         const outputFormat = (args.output_format ?? "png") as OutputFormat;
         const quality = args.quality ?? "auto";
         const background = args.background ?? "auto";
+        const model = args.model ?? DEFAULT_MODEL;
 
         const bgCheck = validateBackground({ background, effectiveFormat: outputFormat });
         if (!bgCheck.ok) return toolError(bgCheck.error);
+        const modelOptions = {
+          model,
+          outputFormat,
+          complexity: args.complexity,
+          outputCompression: args.output_compression,
+          hasMask: !!args.mask,
+        };
+        const optionsCheck = validateModelOptions(modelOptions);
+        if (!optionsCheck.ok) return toolError(optionsCheck.error);
 
         const [uploadables, mask] = await Promise.all([
           Promise.all(args.images.map((s) => loadImage(s))),
@@ -107,11 +123,14 @@ function registerStart(server: McpServer): void {
 
         log.info("start_edit_session", {
           promptPreview: args.prompt.slice(0, 80),
+          model,
           inputCount: args.images.length,
         });
 
         const client = getClient();
         const { response: res, route } = await performEdit(client, {
+          model,
+          modelOptions,
           prompt: args.prompt,
           images: uploadables,
           mask,
@@ -125,6 +144,7 @@ function registerStart(server: McpServer): void {
 
         const built = buildImageResult({
           response: res,
+          model,
           outputDir,
           filenamePrefix: "session",
           filenameExtra: `${args.filename_prefix ?? "turn1"}`,
@@ -146,6 +166,7 @@ function registerStart(server: McpServer): void {
           lastPrompt: args.prompt,
           outputDir,
           outputFormat,
+          model,
         });
 
         return addSessionIdToResult(built.result, session.id, session.turnCount);
@@ -162,10 +183,12 @@ function registerContinue(server: McpServer): void {
   const inputSchema = {
     session_id: z.string().min(1).describe("The session id returned by start_edit_session."),
     prompt: promptField,
+    model: sessionModelField,
     size: sizeField,
     quality: editQualityField,
+    complexity: complexityField,
     background: backgroundField,
-    output_format: outputFormatField,
+    output_format: sessionOutputFormatField,
     output_compression: outputCompressionField,
     filename_prefix: filenamePrefixField,
     user: userField,
@@ -209,10 +232,21 @@ function registerContinue(server: McpServer): void {
         // asked for a transparent background fails here rather than at OpenAI.
         const bgCheck = validateBackground({ background, effectiveFormat: outputFormat });
         if (!bgCheck.ok) return toolError(bgCheck.error);
+        // Omitted model = the one the session started with.
+        const model = args.model ?? session.model ?? DEFAULT_MODEL;
+        const modelOptions = {
+          model,
+          outputFormat,
+          complexity: args.complexity,
+          outputCompression: args.output_compression,
+        };
+        const optionsCheck = validateModelOptions(modelOptions);
+        if (!optionsCheck.ok) return toolError(optionsCheck.error);
 
         log.info("continue_edit_session", {
           session_id: session.id,
           turn: session.turnCount + 1,
+          model,
           promptPreview: args.prompt.slice(0, 80),
         });
 
@@ -222,6 +256,8 @@ function registerContinue(server: McpServer): void {
 
         const client = getClient();
         const { response: res, route } = await performEdit(client, {
+          model,
+          modelOptions,
           prompt: args.prompt,
           images: [prevFile],
           size: sizeCheck.canonical,
@@ -236,6 +272,7 @@ function registerContinue(server: McpServer): void {
 
         const built = buildImageResult({
           response: res,
+          model,
           outputDir: session.outputDir,
           filenamePrefix: "session",
           filenameExtra: `${args.filename_prefix ?? session.id}-turn${session.turnCount + 1}`,
@@ -256,6 +293,7 @@ function registerContinue(server: McpServer): void {
           mime: saved.mimeType,
           filePath: saved.filePath,
           outputFormat,
+          model,
         });
 
         return addSessionIdToResult(built.result, updatedSession.id, updatedSession.turnCount);

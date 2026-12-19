@@ -60,8 +60,12 @@ export function describeOpenAIError(err: unknown): string {
         "(/v1/images/edits rejected gpt-image-2 — an OpenAI-side endpoint regression; " +
           "set OPENAI_FORCE_RESPONSES_EDITS=1 to pin the Responses-API fallback route.)",
       );
-    } else if (err.status === 400 && /model|gpt-image-2/i.test(err.message ?? "")) {
-      parts.push("(verify your org has access to gpt-image-2 — may require Organization Verification)");
+    } else if (
+      err.code === "model_not_found" ||
+      ((err.status === 400 || err.status === 403 || err.status === 404) &&
+        /does not exist|do not have access|organization.*verif/i.test(err.message ?? ""))
+    ) {
+      parts.push("(check that your OpenAI org has access to this model — GPT Image models may require Organization Verification)");
     }
     if (err.status === 401) parts.push("(check OPENAI_API_KEY)");
     if (err.status === 429) parts.push("(rate limit or quota — retry or reduce n/quality)");

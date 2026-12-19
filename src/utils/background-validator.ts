@@ -9,8 +9,8 @@ export type BackgroundCheck = { ok: true } | { ok: false; error: string };
 const ALPHA_FORMATS = new Set<string>(TRANSPARENCY_CAPABLE_FORMATS);
 
 /**
- * gpt-image-2 gained transparent backgrounds on 2026-08-20 (still labelled
- * preview by OpenAI). The one hard rule is the output format: alpha needs
+ * Transparent backgrounds work on gpt-image-2 (preview since 2026-08-20) and the
+ * 2.5 models. The one hard rule is the output format: alpha needs
  * `png` or `webp`. Asking for `jpeg` instead earns a
  * `400 invalid_transparent_background_output_format`, so we check it here
  * and return a message that says how to fix it.
@@ -26,6 +26,8 @@ export function validateBackground(params: {
   const { background, effectiveFormat } = params;
   if (background !== "transparent") return { ok: true };
   if (ALPHA_FORMATS.has(effectiveFormat)) return { ok: true };
+  // GIF and SVG (2.6 models): the docs don't say how they treat transparency, so the API decides.
+  if (effectiveFormat === "gif" || effectiveFormat === "svg") return { ok: true };
   return {
     ok: false,
     error:

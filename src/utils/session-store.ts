@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { OutputFormat } from "../constants.js";
+import type { ImageModelId, OutputFormat } from "../constants.js";
 import { log } from "./logger.js";
 
 /**
@@ -28,6 +28,8 @@ export interface EditSession {
   lastPrompt: string;
   outputDir: string;
   outputFormat: OutputFormat;
+  /** The model later turns reuse unless the caller picks another; unset means the server default. */
+  model?: ImageModelId;
   history: Array<{
     turn: number;
     prompt: string;
@@ -112,6 +114,7 @@ export function updateSession(
     mime: string;
     filePath: string;
     outputFormat?: OutputFormat;
+    model?: ImageModelId;
   },
 ): EditSession {
   sweepExpired();
@@ -123,6 +126,7 @@ export function updateSession(
   s.lastImageMime = patch.mime;
   s.lastImagePath = patch.filePath;
   if (patch.outputFormat) s.outputFormat = patch.outputFormat;
+  if (patch.model) s.model = patch.model;
   s.history.push({
     turn: s.turnCount,
     prompt: patch.prompt,

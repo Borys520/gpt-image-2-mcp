@@ -51,6 +51,8 @@ export function approximateCost(params: {
 }): number | null {
   const { quality, size, n } = params;
   if (quality === "auto") return approximateCost({ ...params, quality: "medium" });
+  // No published per-image table for xhigh/max: the token-based estimate after the call is the reliable number.
+  if (quality === "xhigh" || quality === "max") return null;
   const row = APPROX_PRICE_PER_IMAGE[quality];
   if (!row) return null;
   const key = size as keyof typeof row;

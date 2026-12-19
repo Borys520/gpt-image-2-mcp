@@ -6,8 +6,15 @@ import type {
   ResponseInputItem,
   Tool,
 } from "openai/resources/responses/responses";
-import { MODEL_ID, type EditRoute } from "../constants.js";
+import {
+  ANIMATED_VECTOR_MODELS,
+  type EditRoute,
+  type ImageModelId,
+  type OutputFormat,
+  type Quality,
+} from "../constants.js";
 import { log } from "./logger.js";
+import { modelRequestFields, type ModelOptions } from "./model-options.js";
 
 /** Narrowed view of the `image_generation` tool we pass to the Responses API. */
 type ImageGenTool = Extract<Tool, { type: "image_generation" }>;
@@ -87,7 +94,28 @@ export async function performEdit(
       }
     }
   }
+  const unsupported = responsesRouteLimitation(params);
+  if (unsupported) {
+    throw new Error(
+      `The Responses-API fallback route cannot do this edit: ${unsupported}. ` +
+        "Use the direct route (unset OPENAI_FORCE_RESPONSES_EDITS) or drop that option.",
+    );
+  }
   return { response: await editViaResponses(client, params), route: "responses" };
+}
+
+/**
+ * The Responses `image_generation` tool takes neither the 2.6 models nor
+ * markup, GIF or SVG output (OpenAI docs, 2026-12). Say so instead of
+ * silently rerouting to something the caller did not ask for.
+ */
+export function responsesRouteLimitation(params: EditViaResponsesParams): string | null {
+  if (ANIMATED_VECTOR_MODELS.includes(params.model)) return `${params.model} is not available there`;
+  if (params.markup) return "markup is not supported there (use a mask instead)";
+  if (params.output_format === "gif" || params.output_format === "svg") {
+    return `${params.output_format} output is not supported there`;
+  }
+  return null;
 }
 
 /** Direct `/v1/images/edits` call — the default route. */
@@ -96,10 +124,11 @@ async function editViaDirectEndpoint(
   params: EditViaResponsesParams & { n?: number },
 ): Promise<ImagesResponse> {
   const req: Parameters<typeof client.images.edit>[0] = {
-    model: MODEL_ID,
+    model: params.model,
     image: params.images.length === 1 ? params.images[0]! : params.images,
     prompt: params.prompt,
     ...(params.mask ? { mask: params.mask } : {}),
+    ...(params.markup ? { markup: params.markup } : {}),
     ...(params.size && params.size !== "auto" ? { size: params.size } : {}),
     ...(params.quality && params.quality !== "auto"
       ? { quality: params.quality }
@@ -113,8 +142,9 @@ async function editViaDirectEndpoint(
       ? { output_compression: params.output_compression }
       : {}),
     ...(params.user ? { user: params.user } : {}),
+    ...(params.modelOptions ? modelRequestFields(params.modelOptions) : {}),
   };
-  log.info("editViaDirectEndpoint: calling /v1/images/edits");
+  log.info(`editViaDirectEndpoint: calling /v1/images/edits with ${params.model}`);
   // `client.images.edit`'s return type is a union with a streaming variant;
   // we never set `stream: true`, so narrow to the non-streaming response.
   return (await client.images.edit(req)) as ImagesResponse;
@@ -135,14 +165,19 @@ async function editViaDirectEndpoint(
  */
 
 export interface EditViaResponsesParams {
+  model: ImageModelId;
   prompt: string;
   images: Uploadable[];
   mask?: Uploadable;
+  /** Transparent PNG annotation layer over the first image (2.5 / 2.6 models, direct route only). */
+  markup?: Uploadable;
+  /** complexity / GIF / SVG settings, already validated by validateModelOptions. */
+  modelOptions?: ModelOptions;
   /** "auto", a preset, or a custom "WxH" already validated by validateSize. */
   size?: string;
-  quality?: "low" | "medium" | "high" | "auto";
+  quality?: Quality;
   background?: "transparent" | "opaque" | "auto";
-  output_format?: "png" | "jpeg" | "webp";
+  output_format?: OutputFormat;
   output_compression?: number;
   user?: string;
 }
@@ -188,7 +223,7 @@ async function editViaResponses(
 
     const imageTool: ImageGenTool = {
       type: "image_generation",
-      model: MODEL_ID,
+      model: params.model,
       action: "edit",
     };
     if (params.size && params.size !== "auto") imageTool.size = params.size;
